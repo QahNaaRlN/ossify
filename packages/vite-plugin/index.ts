@@ -1,3 +1,5 @@
+import { fitSource } from "./responsive.js";
+export { measureFlow, type FlowSample } from "./flow.js";
 import { readFileSync } from "node:fs";
 import { calibrate, type LayoutProfile } from "./calibrate.js";
 export type { LayoutProfile };
@@ -162,6 +164,7 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     resolveId(id) {
       if (
+        id === "virtual:ossify-fit" ||
         id === style ||
         id.startsWith(prefix) ||
         id === "virtual:ossify-runtime" ||
@@ -176,6 +179,7 @@ export default function ossify(options: Options = {}): Plugin & {
       }
     },
     async load(id, opts) {
+      if (id === "\0virtual:ossify-fit") return fitSource;
       if (id === "\0virtual:ossify-runtime") return runtime;
       if (id.startsWith("\0virtual:ossify-view/"))
         return views.get(id.slice(1));

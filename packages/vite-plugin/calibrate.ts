@@ -1,3 +1,5 @@
+import { renderFlow } from "./responsive.js";
+import type { FlowSample } from "./flow.js";
 import type { measureLayout } from "./measure.js";
 import { parse } from "vue/compiler-sfc";
 import type MagicString from "magic-string";
@@ -6,6 +8,7 @@ import type { TemplateChildNode } from "@vue/compiler-dom";
 
 type Sample = ReturnType<typeof measureLayout>;
 export interface LayoutProfile {
+  flow?: Record<string, FlowSample[]>;
   regions: Record<string, Sample[]>;
   defaults?: Record<string, number | boolean | string | null>;
   stretch?: boolean;
@@ -230,6 +233,14 @@ export function calibrate(
     ranges.set("default", [start, end]);
   }
   check(ranges.size === Object.keys(p.regions).length);
+  if (p.flow) {
+    const setup = parse(code, { filename: file }).descriptor.scriptSetup;
+    check(setup);
+    out.appendLeft(
+      setup.loc.start.offset,
+      '\nimport {fit as vOssifyFit} from "virtual:ossify-fit";\n',
+    );
+  }
   for (const [name, [start, end]] of ranges) {
     const samples = p.regions[name];
     const key =
@@ -238,7 +249,9 @@ export function calibrate(
         .update(JSON.stringify([file, name, p]))
         .digest("hex")
         .slice(0, 12);
-    const group = layout(samples, key, p);
+    const group = p.flow?.[name]
+      ? renderFlow(p.flow[name], key)
+      : layout(samples, key, p);
     css += group.css;
     out.prependLeft(
       start,
