@@ -129,7 +129,7 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     configResolved(c) {
       dev = c.command === "serve";
-      root = c.root;
+      root = normalizePath(path.resolve(c.root, options.sourceRoot ?? "."));
       const redirected = c.resolve.alias.some(({ find }) =>
         typeof find === "string"
           ? "@tanstack/vue-query" === find ||
@@ -145,7 +145,7 @@ export default function ossify(options: Options = {}): Plugin & {
         config.include ?? ["**/*.vue"],
         [
           ...(options.exclude ?? []),
-          normalizePath(path.resolve(root, c.build.outDir)) + "/**",
+          normalizePath(path.resolve(c.root, c.build.outDir)) + "/**",
         ],
         { resolve: root },
       );

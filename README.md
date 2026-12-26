@@ -4,6 +4,10 @@ Vite-плагин для Vue 3 с клиентским и серверным р�
 
 [npm](https://www.npmjs.com/package/vite-plugin-ossify) · [Переход с ручных заглушек](docs/migration.md) · [Приёмка](docs/acceptance.md) · [Геометрия и бюджеты](docs/stage-5.md) · [Изменения](CHANGELOG.md) · [MIT](LICENSE)
 
+## Монорепозиторий
+
+Если корень Vite находится в `apps/web`, общие компоненты можно включить через `ossify({ sourceRoot: "../..", include: ["packages/ui/**/*.vue", "apps/web/src/**/*.vue"] })`. Относительный `sourceRoot` разрешается от корня Vite. Используйте минимальный общий каталог с доверенными исходниками. Правила `include` и `exclude` применяются относительно него. Корень Vite, каталог сборки и разрешения dev-сервера не меняются.
+
 ## Быстрый старт
 
 Для Vue 3.5 и Vite 7 или 8 установите плагин в devDependencies.

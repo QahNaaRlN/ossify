@@ -4,6 +4,7 @@ export type Options = {
   mode?: "explicit" | "smart";
   adapters?: OssifyAdapter[];
   typeAnalysis?: "off" | "on-demand";
+  sourceRoot?: string;
   include?: string[];
   exclude?: string[];
   excludeClasses?: string[];
@@ -39,6 +40,7 @@ export function configure(opts: Options) {
           "mode",
           "adapters",
           "typeAnalysis",
+          "sourceRoot",
           "include",
           "exclude",
           "excludeClasses",
@@ -51,6 +53,10 @@ export function configure(opts: Options) {
           "diagnostics",
         ].includes(k),
     ) ||
+    (opts.sourceRoot !== undefined &&
+      (typeof opts.sourceRoot !== "string" ||
+        !opts.sourceRoot.trim() ||
+        opts.sourceRoot.includes("\0"))) ||
     !["explicit", "smart"].includes(config.mode) ||
     !["off", "on-demand"].includes(opts.typeAnalysis ?? "off") ||
     !["pulse", "shimmer", "none"].includes(config.motion) ||
