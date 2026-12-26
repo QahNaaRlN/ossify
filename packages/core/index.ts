@@ -1,0 +1,232 @@
+import { parseExpression } from "@babel/parser";
+import type { OssifyAdapter, ComponentRule } from "./adapters.js";
+export type Options = {
+  mode?: "explicit" | "smart";
+  adapters?: OssifyAdapter[];
+  typeAnalysis?: "off" | "on-demand";
+  include?: string[];
+  exclude?: string[];
+  excludeClasses?: string[];
+  repeat?: { fallback?: number; max?: number };
+  maxDepth?: number;
+  maxNodes?: number;
+  motion?: "pulse" | "shimmer" | "none";
+  unknownComponent?: "block" | "error";
+  diagnostics?: { failOn?: "error" | "warning" };
+  components?: Record<string, ComponentRule>;
+};
+export const size = /^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ch|%))$/;
+export function configure(opts: Options) {
+  const config = {
+    mode: "explicit",
+    motion: "pulse",
+    maxDepth: 12,
+    maxNodes: 1500,
+    unknownComponent: "block",
+    components: {},
+    ...opts,
+    repeat: { max: 24, fallback: 3, ...opts.repeat },
+  };
+  const invalid = () => {
+    throw Error(
+      "OSS008 Invalid Ossify configuration. Check explicit mode, dimensions and limits.",
+    );
+  };
+  if (
+    Object.keys(opts).some(
+      (k) =>
+        ![
+          "mode",
+          "adapters",
+          "typeAnalysis",
+          "include",
+          "exclude",
+          "excludeClasses",
+          "motion",
+          "maxDepth",
+          "maxNodes",
+          "unknownComponent",
+          "components",
+          "repeat",
+          "diagnostics",
+        ].includes(k),
+    ) ||
+    !["explicit", "smart"].includes(config.mode) ||
+    !["off", "on-demand"].includes(opts.typeAnalysis ?? "off") ||
+    !["pulse", "shimmer", "none"].includes(config.motion) ||
+    !["error", "block"].includes(config.unknownComponent) ||
+    !["error", "warning"].includes(opts.diagnostics?.failOn ?? "error")
+  )
+    invalid();
+  if (
+    [
+      config.maxDepth,
+      config.maxNodes,
+      config.repeat.max,
+      config.repeat.fallback,
+    ].some((n) => !Number.isSafeInteger(n) || n < 1) ||
+    config.repeat.fallback > config.repeat.max
+  )
+    invalid();
+  for (const list of [opts.include, opts.exclude, opts.excludeClasses])
+    if (
+      list !== undefined &&
+      (!Array.isArray(list) || list.some((x) => typeof x !== "string"))
+    )
+      invalid();
+  if (
+    Object.keys(opts.repeat ?? {}).some(
+      (k) => !["fallback", "max"].includes(k),
+    ) ||
+    Object.keys(opts.diagnostics ?? {}).some((k) => k !== "failOn")
+  )
+    invalid();
+  if (
+    !Array.isArray(opts.adapters ?? []) ||
+    (opts.adapters ?? []).some(
+      (a) =>
+        !a ||
+        typeof a.name !== "string" ||
+        !a.name ||
+        typeof a.version !== "string" ||
+        !a.version ||
+        (!a.matchQuery && !a.matchComponent) ||
+        [a.matchQuery, a.matchComponent].some(
+          (fn) => fn !== undefined && typeof fn !== "function",
+        ),
+    )
+  )
+    invalid();
+  for (const r of Object.values(config.components))
+    if (
+      !r ||
+      (r.sizeFromProp !== undefined &&
+        (typeof r.sizeFromProp !== "string" || !r.sizeFromProp)) ||
+      !["text", "rect", "circle", "ignore"].includes(r.shape) ||
+      [r.width, r.height].some((x) => x != null && !size.test(x))
+    )
+      invalid();
+  return {
+    ...config,
+    components: opts.components ?? {},
+    adapters: opts.adapters ?? [],
+  };
+}
+export type Config = ReturnType<typeof configure>;
+import type { Expression as Expr } from "@babel/types";
+function safe(e: Expr): boolean {
+  switch (e.type) {
+    case "Identifier":
+    case "BooleanLiteral":
+    case "StringLiteral":
+    case "NullLiteral":
+    case "NumericLiteral":
+      return true;
+    case "UnaryExpression":
+      return e.operator === "!" && safe(e.argument);
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return (
+        e.object.type !== "Super" &&
+        safe(e.object) &&
+        e.property.type !== "PrivateName" &&
+        safe(e.property)
+      );
+    case "BinaryExpression":
+    case "LogicalExpression":
+      return (
+        [
+          "===",
+          "!==",
+          "==",
+          "!=",
+          "<",
+          ">",
+          "<=",
+          ">=",
+          "&&",
+          "||",
+          "??",
+        ].includes(e.operator) &&
+        e.left.type !== "PrivateName" &&
+        safe(e.left) &&
+        safe(e.right)
+      );
+    default:
+      return false;
+  }
+}
+const checkedConditions = new Set<string>();
+export function safeWait(s: string) {
+  if (checkedConditions.has(s)) return true;
+  try {
+    if (!safe(parseExpression(s))) return false;
+    if (s.length <= 256) {
+      if (checkedConditions.size >= 256) checkedConditions.clear();
+      checkedConditions.add(s);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function estimate(
+  field: string,
+  heading: boolean,
+  lines?: number,
+  width?: string,
+) {
+  const name = field.replaceAll("_", "").toLowerCase();
+  const sizes: Record<string, string> = {
+    name: "16ch",
+    fullname: "16ch",
+    email: "24ch",
+    price: "8ch",
+    amount: "8ch",
+    createdat: "16ch",
+    updatedat: "16ch",
+    title: "70%",
+  };
+  const n = lines ?? (["bio", "description"].includes(name) ? 3 : 1);
+  return Array.from(
+    { length: n },
+    (_, i) =>
+      width ??
+      (n > 1
+        ? i === n - 1
+          ? "65%"
+          : "100%"
+        : Object.hasOwn(sizes, name)
+          ? sizes[name]
+          : heading
+            ? "70%"
+            : "60%"),
+  );
+}
+export type Node = {
+  origin: { file: string; start: number; end: number };
+  ruleId: string;
+  evidence: "adapter" | "explicit" | "static" | "inferred" | "fallback";
+  tag: string;
+  classes: string[];
+  scopes: string[];
+  slotScopes?: string[];
+  style: Record<string, string>;
+  attrs: Record<string, string>;
+  kind: "container" | "shape" | "text" | "repeat";
+  children: Node[];
+  count?: number;
+};
+export type SkeletonPlan = {
+  schemaVersion: 1;
+  id: string;
+  roots: Node[];
+  dependencies: string[];
+};
+export const css = (motion: string) => `
+:where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
+.ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
+.ossify-line{height:.84em}
+@media (prefers-reduced-motion:no-preference){
+${motion === "none" ? "" : motion === "pulse" ? ".ossify-fill{animation:ossify-pulse var(--ossify-duration,1.6s) ease-in-out infinite}@keyframes ossify-pulse{50%{opacity:.52}}" : ".ossify-fill{background-image:linear-gradient(100deg,transparent 30%,var(--ossify-highlight,#ffffff88),transparent 70%);background-size:200% 100%;animation:ossify-shimmer var(--ossify-duration,1.6s) linear infinite}@keyframes ossify-shimmer{from{background-position:200% 0}to{background-position:0 0}}"}
+}`;

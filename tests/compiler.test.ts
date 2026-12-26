@@ -1,0 +1,190 @@
+import { describe, it, expect } from "vitest";
+import { read } from "../packages/vue/source.js";
+import { plan, generate } from "../packages/vue/plan.js";
+import { configure, safeWait } from "../packages/core/index.js";
+import ossify from "../packages/vite-plugin/index.js";
+import vue from "@vitejs/plugin-vue";
+import { build } from "vite";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+const config = configure({});
+const sfc = (html: string, script = "const busy=true") =>
+  "<script setup>" + script + "</script><template>" + html + "</template>";
+async function compile(html: string, extra: Record<string, string> = {}) {
+  const main = read(
+    "App.vue",
+    sfc('<Card v-skeleton="busy"/>', 'import Card from "Card.vue"'),
+    config,
+  );
+  const files: Record<string, string> = { "Card.vue": html, ...extra };
+  const warnings: string[] = [];
+  const tree = await plan(main, main.boundaries[0], {
+    id: "one",
+    relative: (x) => x,
+    config,
+    warn: (x) => warnings.push(x),
+    resolve: async (x) => (files[x] ? read(x, files[x], config) : undefined),
+  });
+  return { tree, warnings, code: generate(tree) };
+}
+describe("explicit boundaries", () => {
+  it("A03 limits expressions", () => {
+    for (const bad of [
+      "x()",
+      "a++",
+      "user.fetch()",
+      "a=b",
+      "a[call()]",
+      "new Date()",
+      "a; b",
+    ])
+      expect(safeWait(bad)).toBe(false);
+    expect(safeWait("state.busy && !user && x !== undefined")).toBe(true);
+  });
+  it("A07 limits recursion and nested lists", async () => {
+    const { warnings, code } = await compile(
+      sfc(
+        '<Other/><ul v-for="i in list" skeleton-count="24"><li v-for="j in xs" skeleton-count="24"><span v-for="k in ys" skeleton-count="24"/></li></ul>',
+        'import Other from "Other.vue"',
+      ),
+      { "Other.vue": sfc("<Card/>", 'import Card from "Card.vue"') },
+    );
+    expect(
+      warnings.filter((s) => s.includes("OSS005")).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(code.length).toBeLessThan(4000);
+  });
+  it("A10 table, lists, multiple roots and static lengths", async () => {
+    const { tree, code } = await compile(
+      sfc(
+        '<table><tbody><tr v-for="x in [1,2]"><td colspan="2">{{x}}</td></tr></tbody></table><ul><li v-for="x in []">{{x}}</li></ul>',
+      ),
+    );
+    expect(tree.roots.map((n) => n.tag)).toEqual(["table", "ul"]);
+    expect(code).toContain("length:2");
+    expect(code).toContain('"colspan":"2"');
+    expect(code).not.toContain('h("div"');
+    expect(tree.roots[1].children).toHaveLength(0);
+  });
+  it("A11 discards resources, text, controls and permissions", async () => {
+    const { tree, code, warnings } = await compile(
+      sfc(
+        '<div><a href="/secret">secret</a><input value="secret"/><iframe src="/secret"/><img src="/secret"/><div v-html="secret"/><button @click="secret">secret</button><div v-if="canRead" class="secret"/><aside skeleton-ignore class="secret"/></div>',
+      ),
+    );
+    expect(code + JSON.stringify(tree)).not.toMatch(
+      /secret|canRead|href|src|click/,
+    );
+    expect(warnings.join()).toContain("OSS004");
+  });
+  it("rejects invalid limits and hints", () => {
+    expect(() => configure({ repeat: { max: 1 } })).toThrow("OSS008");
+    for (const hint of [
+      'skeleton-lines="13"',
+      'skeleton-count="1"',
+      ':skeleton-width="x"',
+      'skeleton-height="url(foo)"',
+    ])
+      expect(() => read("Card.vue", sfc("<p " + hint + "/>"), config)).toThrow(
+        "OSS001",
+      );
+  });
+  it("follows static conditions without exposing dynamic alternatives", async () => {
+    const { code } = await compile(
+      sfc(
+        '<p v-if="false" class="hidden"/><div v-else class="visible"/><p v-if="canRead" class="hidden"/><p v-else class="hidden"/>',
+      ),
+    );
+    expect(code).toContain("visible");
+    expect(code).not.toContain('"class":"hidden"');
+  });
+  it("uses field estimates and local overrides", async () => {
+    const { code } = await compile(
+      sfc(
+        '<p>{{x.email}}</p><p skeleton-width="14ch">{{x.email}}</p><h1>{{x.title}}</h1>',
+      ),
+    );
+    for (const width of ["24ch", "14ch", "70%"]) expect(code).toContain(width);
+  });
+});
+async function bundle(html: string, ssr = false) {
+  const root = mkdtempSync(process.cwd() + "/case-");
+  try {
+    writeFileSync(root + "/Test.vue", sfc(html));
+    const plugin = ossify();
+    const result = await build({
+      root,
+      configFile: false,
+      plugins: [plugin, vue()],
+      logLevel: "silent",
+      build: {
+        ssr,
+        write: false,
+        rollupOptions: {
+          input: root + "/Test.vue",
+          external: ["vue", "vue/server-renderer"],
+          preserveEntrySignatures: "strict",
+        },
+      },
+    });
+    return { plans: plugin.api.plans(), output: JSON.stringify(result) };
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+}
+it("A12 drops all runtime assets without markers", async () => {
+  expect((await bundle("<main>Hello</main>")).output).not.toMatch(
+    /virtual:ossify|ossify-fill|data-ossify|OssifySkeleton/i,
+  );
+});
+it("A16 plans stay identical across directories", async () => {
+  const input = '<article v-skeleton="busy"><span>{{name}}</span></article>';
+  const a = await bundle(input);
+  expect(a.plans.length).toBe(1);
+  expect((await bundle(input)).plans).toEqual(a.plans);
+});
+it("rejects unsupported branches and accepts SSR", async () => {
+  for (const html of [
+    '<p v-skeleton="busy" v-if="canRead"/>',
+    '<p v-skeleton="busy" v-for="x in xs"/>',
+    '<Suspense><p v-skeleton="busy"/></Suspense>',
+  ])
+    await expect(bundle(html)).rejects.toThrow("OSS003");
+  expect((await bundle('<p v-skeleton="busy"/>', true)).plans).toHaveLength(1);
+});
+it("A17 strict CLI returns positions and failure codes", () => {
+  const cwd = mkdtempSync(process.cwd() + "/check-");
+  try {
+    writeFileSync(
+      cwd + "/index.html",
+      '<script type="module" src="/Test.vue"></script>',
+    );
+    writeFileSync(
+      cwd + "/vite.config.js",
+      'import vue from "@vitejs/plugin-vue";import ossify from "../dist/vite-plugin/index.js";export default {plugins:[ossify(),vue()]}',
+    );
+    for (const [html, code] of [
+      ['<p skeleton-lines="20"/>', "OSS001"],
+      ['<Unknown v-skeleton="busy"/>', "OSS002"],
+    ]) {
+      writeFileSync(cwd + "/Test.vue", sfc(html));
+      let status = 0,
+        stderr = "";
+      try {
+        execFileSync(
+          process.execPath,
+          ["../dist/cli/index.js", "check", "--fail-on", "warning"],
+          { cwd, stdio: "pipe" },
+        );
+      } catch (e: any) {
+        status = e.status;
+        stderr = e.stderr.toString();
+      }
+      expect(stderr).toContain(code);
+      expect(stderr).toMatch(/Test.vue:1:\d+/);
+      expect(status).toBe(1);
+    }
+  } finally {
+    rmSync(cwd, { recursive: true });
+  }
+}, 20000);

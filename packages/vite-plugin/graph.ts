@@ -1,0 +1,322 @@
+import { readFile, realpath } from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { version } from "vue/compiler-sfc";
+import { read, type Source, type El } from "../vue/source.js";
+import { plan } from "../vue/plan.js";
+import { createProvider } from "../vue/types.js";
+import type { Config, SkeletonPlan } from "../core/index.js";
+export type Resolve = (id: string, file: string) => Promise<string | undefined>;
+export const hash = (s: string) =>
+  createHash("sha256").update(s).digest("hex").slice(0, 20);
+type Result = { tree: SkeletonPlan; warnings: string[] };
+type Job = { promise: Promise<Result>; deps: Set<string>; value?: Result };
+export class Graph {
+  readonly stats = {
+    parsed: 0,
+    hits: 0,
+    pathHits: 0,
+    inputHits: 0,
+    planHits: 0,
+    typeQueries: 0,
+    services: 0,
+  };
+  readonly timings = {
+    read: 0,
+    parse: 0,
+    resolve: 0,
+    types: 0,
+    plan: 0,
+    generate: 0,
+    serialize: 0,
+  };
+  readonly sources = new Map<
+    string,
+    { hash?: string; promise: Promise<Source> }
+  >();
+  private paths = new Map<string, Promise<string>>();
+  private inputs = new Map<string, string>();
+  // Retain a bounded window of unmarked build inputs, without parsing them.
+  rememberInput(file: string, code: string) {
+    if (this.live || this.sources.has(file) || code.length > 65536) return;
+    this.inputs.set(file, code);
+    if (this.inputs.size > 512)
+      this.inputs.delete(this.inputs.keys().next().value!);
+  }
+  private physical(file: string) {
+    const previous = this.paths.get(file);
+    if (previous) {
+      this.stats.pathHits++;
+      return previous;
+    }
+    const pending = realpath(file);
+    this.paths.set(file, pending);
+    if (this.paths.size > 512)
+      this.paths.delete(this.paths.keys().next().value!);
+    pending.catch(() => {
+      if (this.paths.get(file) === pending) this.paths.delete(file);
+    });
+    return pending;
+  }
+  // Vite may still serve a module after its heavyweight plan has been evicted.
+  // Keep only its file edges until that module changes or the server closes.
+  private unloaded = new Map<string, Set<string>>();
+  private jobs = new Map<string, Job>();
+  private reverse = new Map<string, Set<string>>();
+  private provider?: ReturnType<typeof createProvider>;
+  get typeVersion() {
+    return this.provider?.version;
+  }
+  private attempted = false;
+  private signature: string;
+  constructor(
+    readonly root: string,
+    readonly config: Config,
+    private readonly live = false,
+    private readonly redirected = false,
+  ) {
+    this.signature = hash(
+      JSON.stringify([
+        1,
+        version,
+        "rules-4",
+        {
+          ...config,
+          adapters: config.adapters.map(({ name, version }) => [name, version]),
+        },
+      ]),
+    );
+  }
+  private relativePaths = new Map<string, string>();
+  rel = (file: string) => {
+    const known = this.relativePaths.get(file);
+    if (known !== undefined) return known;
+    const rel = path.relative(this.root, file).split(path.sep).join("/");
+    if (this.relativePaths.size >= 1024)
+      this.relativePaths.delete(this.relativePaths.keys().next().value!);
+    this.relativePaths.set(file, rel);
+    return rel;
+  };
+  inside = (file: string) =>
+    !path.isAbsolute(this.rel(file)) &&
+    !this.rel(file).startsWith("../") &&
+    !this.rel(file).split("/").includes("node_modules");
+  id(file: string, n: El) {
+    return hash(this.rel(file) + "#" + n.loc.source);
+  }
+  private parse(file: string, code: string) {
+    const start = performance.now();
+    this.stats.parsed++;
+    try {
+      return read(file, code, this.config, this.redirected);
+    } finally {
+      this.timings.parse += performance.now() - start;
+    }
+  }
+  private remember(
+    file: string,
+    value: { hash?: string; promise: Promise<Source> },
+  ) {
+    this.sources.set(file, value);
+    if (this.sources.size > 512)
+      this.sources.delete(this.sources.keys().next().value!);
+    value.promise.catch(() => {
+      if (this.sources.get(file) === value) this.sources.delete(file);
+    });
+  }
+  fromCode(file: string, code: string) {
+    const previous = this.sources.get(file),
+      digest = hash(code);
+    if (previous?.hash === digest) {
+      this.stats.hits++;
+      return previous.promise;
+    }
+    if (previous?.hash) this.invalidate(file);
+    const promise = Promise.resolve(this.parse(file, code));
+    this.remember(file, { hash: digest, promise });
+    return promise;
+  }
+  get(file: string): Promise<Source> {
+    const hit = this.sources.get(file);
+    if (hit) {
+      this.stats.hits++;
+      return hit.promise;
+    }
+    const start = performance.now();
+    const input = this.inputs.get(file);
+    if (input !== undefined) {
+      this.inputs.delete(file);
+      this.stats.inputHits++;
+      return this.fromCode(file, input);
+    }
+    const promise = readFile(file, "utf8").then((code) => {
+      this.timings.read += performance.now() - start;
+      const entry = this.sources.get(file);
+      if (entry?.promise === promise) entry.hash = hash(code);
+      return this.parse(file, code);
+    });
+    this.remember(file, { promise });
+    return promise;
+  }
+  private drop(key: string, keepLinks = false) {
+    const deps = this.jobs.get(key)?.deps ?? this.unloaded.get(key);
+    if (!deps) return;
+    this.jobs.delete(key);
+    if (this.live && keepLinks) {
+      this.unloaded.set(key, deps);
+      return;
+    }
+    this.unloaded.delete(key);
+    for (const file of deps) {
+      const links = this.reverse.get(file);
+      links?.delete(key);
+      if (!links?.size) this.reverse.delete(file);
+    }
+  }
+  invalidate(file: string) {
+    this.inputs.delete(file);
+    this.paths.clear();
+    this.sources.delete(file);
+    if (
+      !this.reverse.has(file) &&
+      !file.endsWith(".vue") &&
+      !file.endsWith("tsconfig.json")
+    )
+      return new Set<string>();
+    if (file === path.join(this.root, "tsconfig.json")) {
+      this.provider?.dispose();
+      this.provider = undefined;
+      this.attempted = false;
+    } else if (this.provider) this.provider.invalidate(file);
+    const ids = new Set<string>();
+    for (const key of [...(this.reverse.get(file) ?? [])]) {
+      ids.add(key.split(":")[1]);
+      this.drop(key);
+    }
+    return ids;
+  }
+  plans() {
+    return [...this.jobs.values()].flatMap((j) =>
+      j.value ? [j.value.tree] : [],
+    );
+  }
+  dispose() {
+    this.provider?.dispose();
+    this.provider = undefined;
+    this.attempted = false;
+    this.jobs.clear();
+    this.unloaded.clear();
+    this.reverse.clear();
+    this.inputs.clear();
+    this.paths.clear();
+    this.relativePaths.clear();
+    this.sources.clear();
+  }
+  async compile(
+    file: string,
+    index: number,
+    id: string,
+    ssr: boolean,
+    resolve: Resolve,
+    watch: (file: string) => void,
+  ) {
+    for (;;) {
+      if (!this.sources.get(file)?.hash) await this.get(file);
+      const key = [
+        this.signature,
+        id,
+        ssr ? "server" : "client",
+        this.sources.get(file)?.hash,
+      ].join(":");
+      let job = this.jobs.get(key);
+      if (job) {
+        this.stats.planHits++;
+        this.jobs.delete(key);
+        this.jobs.set(key, job);
+      } else {
+        if (this.unloaded.has(key)) this.drop(key);
+        const deps = new Set<string>();
+        const track = (target: string) => {
+          if (this.jobs.get(key)?.deps !== deps) return;
+          deps.add(target);
+          if (!this.reverse.has(target)) this.reverse.set(target, new Set());
+          this.reverse.get(target)!.add(key);
+        };
+        const warnings: string[] = [];
+        const promise = Promise.resolve().then(async () => {
+          const owner = await this.get(file);
+          const n = owner.boundaries[index];
+          if (!n || this.id(file, n) !== id)
+            throw Error(
+              "OSS003 " +
+                this.rel(file) +
+                ":1:1 Boundary changed. Reload the parent component.",
+            );
+          const start = performance.now();
+          const tree = await plan(owner, n, {
+            config: this.config,
+            id,
+            relative: this.rel,
+            warn: (m) => warnings.push(m),
+            resolveModule: resolve,
+            resolve: async (spec, from) => {
+              const t = performance.now();
+              const resolved = await resolve(spec, from);
+              this.timings.resolve += performance.now() - t;
+              if (!resolved?.endsWith(".vue") || !this.inside(resolved)) return;
+              track(resolved);
+              const target = await this.physical(resolved);
+              if (!this.inside(target)) return;
+              track(target);
+              return this.get(target);
+            },
+            facts:
+              this.config.typeAnalysis === "on-demand"
+                ? async (f, field) => {
+                    if (f.setup?.lang !== "ts") return;
+                    const t = performance.now();
+                    try {
+                      if (!this.attempted) {
+                        this.attempted = true;
+                        this.provider = createProvider(this.root);
+                        if (this.provider) this.stats.services++;
+                      }
+                      if (!this.provider) return;
+                      this.stats.typeQueries++;
+                      const result = this.provider.facts(f, field);
+                      result?.dependencies.forEach(track);
+                      return result;
+                    } catch {
+                      return undefined;
+                    } finally {
+                      this.timings.types += performance.now() - t;
+                    }
+                  }
+                : undefined,
+          });
+          this.timings.plan += performance.now() - start;
+          return { tree, warnings };
+        });
+        job = { promise, deps };
+        this.jobs.set(key, job);
+        track(file);
+      }
+      try {
+        const result = await job.promise;
+        if (this.jobs.get(key) !== job) continue;
+        job.value = result;
+        for (const target of job.deps) if (target !== file) watch(target);
+        if (this.jobs.size > 512)
+          for (const [k, v] of this.jobs) {
+            if (v.value && k !== key) this.drop(k, true);
+            if (this.jobs.size <= 512) break;
+          }
+        return result;
+      } catch (error) {
+        if (this.jobs.get(key) !== job) continue;
+        this.drop(key, true);
+        throw error;
+      }
+    }
+  }
+}

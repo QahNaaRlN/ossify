@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ossify 1.0 · Результаты проверок</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#17233c;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1060px;margin:auto;padding:28px 20px 60px}header,.row,.filters{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid #dfe2eb}header strong{font-size:22px;letter-spacing:-.7px;color:#613ada}header span,p,small,th{color:#56637b}h1{font-size:clamp(28px,4vw,40px);margin:28px 0 6px;letter-spacing:-1.3px}p{margin:0 0 18px}h2{font-size:21px;margin:0;letter-spacing:-.5px}
+section,.metric{background:white;border:1px solid #e1e4ee;border-radius:16px;padding:22px}section{margin-top:20px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric b{display:block;font-size:clamp(20px,3vw,30px);letter-spacing:-.8px;margin:6px 0}.ok{color:#047558}.bad{color:#b13621}select{font:inherit;border:1px solid #ccd3df;color:inherit;border-radius:8px;padding:6px 12px;background:white}label{display:flex;align-items:center;gap:7px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;font-size:14px;padding:12px 8px;border-bottom:1px solid #e8ebf3}th{font-size:12px;font-weight:600}td:first-child,th:first-child{text-align:left;padding-left:0}td:nth-child(2){min-width:160px}i{display:block;height:10px;background:#a993f5;border-radius:0 5px 5px 0}tr:first-child i{background:#a9b5cb}tr:nth-child(2) i{background:#683ee4}tr:last-child td{border-bottom:none}section p,footer{margin:14px 0 0;font-size:13px;color:#56637b}.filters{justify-content:flex-start;margin:18px 0}.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.map{border-radius:11px;background:#f5f6fb;padding:12px;color:#512fb7}.map:last-child{color:#067660}.dark .map{background:#202437;color:#c2b5ff}.dark .map:last-child{color:#7de3ca}svg{display:block;width:100%;height:280px;margin:14px auto}rect{fill:currentColor;fill-opacity:.08;stroke:currentColor;stroke-width:1;vector-effect:non-scaling-stroke}summary{cursor:pointer;color:#5938c4;margin-top:12px}details .scroll{max-height:300px}small{display:block}footer{overflow-wrap:anywhere}
+@media(max-width:700px){.metrics{grid-template-columns:1fr 1fr}section,.metric{padding:14px}main{padding:18px 12px}svg{height:190px}.map{font-size:13px}.pair{gap:7px}.filters{gap:8px}select{padding:6px}label{font-size:13px}}
+</style>
+<main>
+<header><strong>Ossify / 1.0</strong><span>Проверка выпуска</span></header>
+<h1>Сборка и геометрия</h1>
+<p id="lead"></p>
+<div class="metrics" id="metrics"></div>
+<section>
+<div class="row"><h2>Производительность</h2><label>Компонентов <select id="size"><option>50</option><option selected>500</option><option>2000</option></select></label></div>
+<div class="scroll"><table><thead><tr><th>Вариант</th><th>Медиана сборки</th><th>Время, с</th><th>p95 плагина, мс</th><th>Пик RSS, МиБ</th><th>gzip, КиБ</th></tr></thead><tbody id="builds"></tbody></table></div>
+<p>Для каждого варианта выполнены 3 прогрева, 10 независимых сборок и 50 измеряемых правок. Порог +10% применяется к explicit относительно base на 500 компонентах. p95 учитывает время хуков плагина при обновлении листового компонента.</p>
+</section>
+<section>
+<h2>Контейнеры до и после загрузки</h2>
+<div class="filters">
+<label>Пример <select id="example"><option value="card">Карточка</option><option value="grid">Сетка</option><option value="profile">Профиль</option><option value="table">Таблица</option><option value="form">Форма</option><option value="nested">Вложенный список</option></select></label>
+<label>Ширина <select id="width"><option>375</option><option>768</option><option>1440</option></select></label>
+<label>Тема <select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+</div>
+<div class="pair" id="maps"></div>
+<p id="delta"></p>
+<details><summary>Размеры в CSS-пикселях</summary><div class="scroll"><table><thead><tr><th>Контейнер</th><th>Скелетон</th><th>Оригинал</th><th>Δ высоты</th></tr></thead><tbody id="dims"></tbody></table></div></details>
+<p>Схемы построены по координатам элементов в Chromium. Допуск для фиксированных контейнеров равен 2 px, для высоты карточки с динамическим заголовком — одной строке. CLS измерен в интервале смены состояния.</p>
+</section>
+<footer id="env"></footer>
+</main>
+<script>
+const data=/*DATA*/null;
+const {summary:s,resources:r,geometry:g,environment:e}=data
+const $=id=>document.getElementById(id)
+const num=x=>Number(x.toFixed(2)).toLocaleString('ru-RU')
+const good=g.results.filter(x=>!x.failed).length
+$('lead').textContent=good+' из '+g.results.length+' проверок геометрии пройдено. Вызовов измерения DOM — '+r.geometryCalls+', неиспользуемых заглушек — '+r.unusedViews+'.'
+$('metrics').innerHTML=[['Сборка explicit',(s.overhead>0?'+':'')+num(s.overhead)+'%','Лимит +10%',s.overhead<=10],['Обновление p95',num(s.worst)+' мс','Лимит 20 мс',s.worst<=20],['Общий код',r.sharedBytes+' Б','Лимит 3 КиБ gzip',r.sharedBytes<=3072],['Максимум CLS',Math.max(...g.results.map(x=>x.cls)),'За один переход',good===g.results.length]].map(([k,v,n,ok])=>'<div class="metric">'+k+'<b class="'+(ok?'ok':'bad')+'">'+v+'</b><small>'+n+'</small></div>').join('')
+function plot(){
+ const a=s.results.filter(x=>x.size===+$('size').value)
+ const max=Math.max(...a.map(x=>x.buildMs))
+ $('builds').innerHTML=a.map(x=>'<tr><td>'+x.mode+'</td><td><i style="width:'+x.buildMs/max*100+'%"></i></td><td>'+num(x.buildMs/1000)+'</td><td>'+num(x.updateP95)+'</td><td>'+num(x.peakKiB/1024)+'</td><td>'+num(x.gzip/1024)+'</td></tr>').join('')
+}
+function show(){
+ const a=g.results.find(x=>x.width===+$('width').value&&x.theme===$('theme').value&&x.name===$('example').value)
+ const height=Math.max(...[a.before,a.after].flatMap(x=>Object.values(x.boxes).map(b=>b.bottom)))
+ $('maps').className='pair '+a.theme
+ $('maps').innerHTML=[a.before,a.after].map((x,i)=>'<div class="map">'+(i?'Оригинал':'Скелетон')+'<svg viewBox="-2 -2 '+(a.width+4)+' '+(height+4)+'">'+Object.entries(x.boxes).map(([k,b])=>'<rect x="'+b.left+'" y="'+b.top+'" width="'+b.width+'" height="'+b.height+'"><title>'+k+'</title></rect>').join('')+'</svg></div>').join('')
+ const dim=b=>b?num(b.width)+' × '+num(b.height):'—'
+ $('dims').innerHTML=Object.entries(a.before.boxes).map(([k,b])=>'<tr><td>'+k+'</td><td>'+dim(b)+'</td><td>'+dim(a.after.boxes[k])+'</td><td>'+(a.after.boxes[k]?num(a.after.boxes[k].height-b.height):'—')+'</td></tr>').join('')
+ $('delta').textContent='Контейнеров — '+Object.keys(a.before.boxes).length+' · Макс. отклонение — '+num(Math.max(0,...a.deviations.map(x=>Math.abs(x.delta??0))))+' px · CLS '+a.cls+' · '+(a.failed?'Есть нарушения':'В пределах допуска')
+}
+$('size').onchange=plot
+for(const id of ['example','width','theme'])$(id).onchange=show
+$('env').textContent=e.cpu+' · '+e.kernel+' · Node '+e.node+' · Vue '+e.packages.vue+' · Vite '+e.packages.vite+' · Chromium '+g.chromium
+plot();show()
+</script>
+</html>

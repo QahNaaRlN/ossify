@@ -1,0 +1,31 @@
+{
+  "seed": 41923,
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "logical": 5,
+  "quota": "400000 100000",
+  "ram": 18882637824,
+  "limit": "17179869184",
+  "os": "#1 SMP Fri Nov 20 00:21:14 UTC 2026",
+  "kernel": "6.18.64",
+  "arch": "x64",
+  "node": "v24.22.3",
+  "packages": {
+    "@babel/parser": "8.1.9",
+    "@rollup/pluginutils": "5.6.1",
+    "magic-string": "1.5.3",
+    "@babel/types": "8.1.8",
+    "@tanstack/vue-query": "5.108.9",
+    "@types/node": "24.19.5",
+    "@vitejs/plugin-vue": "6.1.2",
+    "@vue/compiler-dom": "3.5.48",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.4"
+  },
+  "command": "pnpm run bench",
+  "date": "2026-12-26T11:03:34.632Z"
+}

@@ -1,0 +1,240 @@
+import {
+  infer,
+  type Consumer,
+  type ImportInfo,
+  type Skip,
+  type Inferred,
+} from "./smart.js";
+import type { Program } from "@babel/types";
+import { parse } from "vue/compiler-sfc";
+import { parse as script } from "@babel/parser";
+import type { ElementNode, RootNode, SourceLocation } from "@vue/compiler-dom";
+import { size, type Config } from "../core/index.js";
+export type El = ElementNode;
+export const directive = (n: El, name: string) =>
+  n.props.find((p) => p.type === 7 && p.name === name);
+export const expr = (n: El, name: string) => {
+  const p = directive(n, name);
+  return p?.type === 7
+    ? (p.exp?.type === 4 ? p.exp.content : p.exp?.loc.source)?.trim()
+    : undefined;
+};
+export const attr = (n: El, k: string) => {
+  const p = n.props.find((p) => p.type === 6 && p.name === k);
+  return p?.type === 6 ? (p.value?.content ?? "") : undefined;
+};
+export const pascal = (s: string) =>
+  s.replace(/(^|-)(\w)/g, (_, a, b) => b.toUpperCase());
+export function issue(
+  file: string,
+  loc: SourceLocation,
+  code: string,
+  message: string,
+) {
+  return (
+    code +
+    " " +
+    file +
+    ":" +
+    loc.start.line +
+    ":" +
+    loc.start.column +
+    " " +
+    message
+  );
+}
+export function read(
+  file: string,
+  code: string,
+  c: Config,
+  redirected = false,
+) {
+  const { descriptor: d, errors } = parse(code, {
+    filename: file,
+    sourceMap: false,
+    // Separate cache key from plugin-vue, which mutates its AST during compile.
+    pad: false,
+  });
+  if (errors.length) {
+    const e = errors[0] as { loc?: SourceLocation };
+    throw Error(
+      e.loc
+        ? issue(file, e.loc, "OSS009", String(errors[0]))
+        : "OSS009 " + file + ":1:1 " + errors[0],
+    );
+  }
+  const root = d.template?.ast as RootNode | undefined;
+  const imports = new Map<string, string>();
+  const setup = d.scriptSetup;
+  const origins = new Map<string, ImportInfo>();
+  const consumers: Consumer[] = [];
+  let program: Program | undefined;
+  if (setup && ["ts", "js", undefined].includes(setup.lang)) {
+    try {
+      program = script(setup.content, {
+        sourceType: "module",
+        plugins: setup.lang === "ts" ? ["typescript"] : [],
+      }).program;
+      for (const s of program.body) {
+        if (s.type === "ImportDeclaration" && s.importKind !== "type")
+          for (const i of s.specifiers) {
+            if (i.type === "ImportSpecifier" && i.importKind === "type")
+              continue;
+            if (i.type !== "ImportNamespaceSpecifier") {
+              origins.set(i.local.name, {
+                source: s.source.value,
+                exportName:
+                  i.type === "ImportDefaultSpecifier"
+                    ? "default"
+                    : i.imported.type === "Identifier"
+                      ? i.imported.name
+                      : i.imported.value,
+              });
+            }
+            if (
+              i.type === "ImportDefaultSpecifier" ||
+              (i.type === "ImportSpecifier" &&
+                i.imported.type === "Identifier" &&
+                i.imported.name === "default")
+            )
+              imports.set(i.local.name, s.source.value);
+          }
+      }
+    } catch (e) {
+      const pos = (e as { loc?: { line: number; column: number } }).loc;
+      const line = setup.loc.start.line + (pos?.line ?? 1) - 1;
+      const column =
+        (pos?.column ?? 0) + (pos?.line === 1 ? setup.loc.start.column : 1);
+      throw Error("OSS009 " + file + ":" + line + ":" + column + " " + e);
+    }
+  }
+  const hints: SourceLocation[] = [];
+  const boundaries: El[] = [];
+  const shadowed = new WeakSet<El>();
+  const localsAt = new WeakMap<El, string[]>();
+  function visit(
+    nodes: RootNode["children"],
+    blocked = false,
+    locals: string[] = [],
+    explicit = false,
+  ) {
+    for (const n of nodes) {
+      if (n.type !== 1) continue;
+      const scope = [
+        ...locals,
+        ...[
+          expr(n, "for")?.split(/\s+(?:of|in)\s+/)[0],
+          expr(n, "slot"),
+        ].flatMap(
+          (x) =>
+            x?.match(/[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/gu) ?? [],
+        ),
+      ];
+      localsAt.set(n, scope);
+      if (scope.includes(pascal(n.tag)) || scope.includes(n.tag))
+        shadowed.add(n);
+      const special =
+        blocked ||
+        [
+          "Teleport",
+          "Transition",
+          "TransitionGroup",
+          "Suspense",
+          "KeepAlive",
+        ].includes(pascal(n.tag));
+      for (const p of n.props) {
+        if (p.type === 7 && p.name === "skeleton") {
+          if (
+            special ||
+            p.arg ||
+            p.modifiers.length ||
+            !setup ||
+            !["ts", "js", undefined].includes(setup.lang) ||
+            (d.template?.lang && d.template.lang !== "html")
+          )
+            throw Error(
+              issue(
+                file,
+                p.loc,
+                "OSS003",
+                "Move v-skeleton to a plain container in an HTML SFC with script setup.",
+              ),
+            );
+          boundaries.push(n);
+        }
+        const key =
+          p.type === 6
+            ? p.name
+            : p.name === "bind"
+              ? p.arg?.loc.source
+              : undefined;
+        if (!key?.startsWith("skeleton-")) continue;
+        const v = p.type === 6 ? p.value?.content : "";
+        const valid =
+          p.type === 6 &&
+          (key === "skeleton-ignore"
+            ? v === undefined
+            : key === "skeleton-count" || key === "skeleton-lines"
+              ? !!v &&
+                /^[1-9]\d*$/.test(v) &&
+                Number(v) <= (key === "skeleton-count" ? c.repeat.max : 12) &&
+                (key === "skeleton-lines" || !!directive(n, "for"))
+              : key === "skeleton-shape"
+                ? ["text", "circle", "rect"].includes(v ?? "")
+                : ["skeleton-width", "skeleton-height"].includes(key) &&
+                  size.test(v ?? ""));
+        if (!valid)
+          throw Error(
+            issue(
+              file,
+              p.loc,
+              "OSS001",
+              "Invalid " +
+                key +
+                ". Use static sizes, text/rect/circle, 1–12 lines, or a count on v-for within repeat.max.",
+            ),
+          );
+        hints.push(p.loc);
+      }
+      const marked = explicit || !!directive(n, "skeleton");
+      if (c.mode === "smart" && (marked || directive(n, "if")))
+        consumers.push({ node: n, blocked: special, explicit: marked });
+      visit(n.children, special, scope, marked);
+    }
+  }
+  if (root) visit(root.children);
+  const { inferred, skipped } =
+    c.mode === "smart" && program && setup && root
+      ? infer({
+          config: c,
+          file,
+          code,
+          program,
+          offset: setup.loc.start.offset,
+          startLine: setup.loc.start.line,
+          startColumn: setup.loc.start.column,
+          imports: origins,
+          consumers,
+          localsAt,
+          redirected,
+        })
+      : { inferred: new Map<El, Inferred>(), skipped: [] as Skip[] };
+  boundaries.push(...inferred.keys());
+  boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
+  return {
+    file,
+    origins,
+    inferred,
+    skipped,
+    root,
+    shadowed,
+    localsAt,
+    imports,
+    hints,
+    boundaries,
+    setup,
+    styles: d.styles,
+    scoped: d.styles.some((s) => s.scoped),
+  };
+}
+export type Source = ReturnType<typeof read>;

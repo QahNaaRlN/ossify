@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "versions": {
+    "ossify": "1.0.0",
+    "node": "24.22.3",
+    "vite": "7.3.8",
+    "vue": "3.5.48",
+    "typescript": null
+  },
+  "counts": {
+    "found": 3,
+    "created": 1,
+    "skipped": 2,
+    "uniqueModules": 1,
+    "fallbacks": 0
+  },
+  "timingsMs": {
+    "read": 4.438841000000025,
+    "parse": 78.80380100000013,
+    "resolve": 3.8340859999999566,
+    "types": 0,
+    "plan": 18.194139000000064,
+    "generate": 0.37691800000004605,
+    "serialize": 0.05455400000005284,
+    "total": 99.74101600000006
+  },
+  "diagnostics": [
+    {
+      "code": "OSS007",
+      "severity": "info",
+      "file": "Ambiguous.vue",
+      "line": 6,
+      "column": 25,
+      "ruleId": "oss007",
+      "message": "Skipped inference",
+      "suggestion": "Multiple query sources. Set v-skeleton explicitly for each consumer."
+    },
+    {
+      "code": "OSS007",
+      "severity": "info",
+      "file": "Ambiguous.vue",
+      "line": 7,
+      "column": 26,
+      "ruleId": "oss007",
+      "message": "Skipped inference",
+      "suggestion": "Multiple query sources. Set v-skeleton explicitly for each consumer."
+    }
+  ]
+}

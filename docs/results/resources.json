@@ -1,0 +1,13 @@
+{
+  "gzip": {
+    "js": 67,
+    "none": 229,
+    "pulse": 288,
+    "shimmer": 353
+  },
+  "sharedBytes": 420,
+  "unusedViews": 0,
+  "geometryCalls": 0,
+  "rendered": 2,
+  "uniqueViews": 1
+}

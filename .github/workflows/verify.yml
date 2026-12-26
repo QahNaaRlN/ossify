@@ -1,0 +1,68 @@
+name: Ossify
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [24.22.3]
+        include:
+          - os: ubuntu-latest
+            node: 22.18.0
+            minimum: true
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: pnpm/action-setup@v4
+      - if: matrix.minimum
+        run: node scripts/minimum.mjs
+      - run: pnpm install --frozen-lockfile
+      - if: runner.os == 'Linux'
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          export CHROMIUM=$(node -p "require('playwright').chromium.executablePath()")
+          pnpm test
+          pnpm run test:lab
+      - run: node tests/install.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          export CHROMIUM=$(node -p "require('playwright').chromium.executablePath()")
+          pnpm run test:geometry
+      - if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: geometry-${{ matrix.node }}
+          path: |
+            docs/results/geometry.json
+            docs/geometry.md
+            docs/results/resources.json
+            docs/results/*-light.*
+            docs/results/*-dark.*
+            docs/results/*.png
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run bench
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            docs/results/builds.jsonl
+            docs/results/environment.json
+            docs/results/updates.json
+            docs/results/summary.json
+            docs/performance.md

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "versions": {
+    "ossify": "1.0.0",
+    "node": "24.22.3",
+    "vite": "7.3.8",
+    "vue": "3.5.48",
+    "typescript": null
+  },
+  "counts": {
+    "found": 9,
+    "created": 9,
+    "skipped": 0,
+    "uniqueModules": 9,
+    "fallbacks": 0
+  },
+  "timingsMs": {
+    "read": 27.223901999999953,
+    "parse": 232.4328609999999,
+    "resolve": 8.516031999999996,
+    "types": 0,
+    "plan": 61.82147899999984,
+    "generate": 12.31035900000029,
+    "serialize": 0.025587000000086846,
+    "total": 321.4627110000001
+  },
+  "diagnostics": []
+}

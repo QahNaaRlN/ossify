@@ -1,0 +1,556 @@
+import { componentRule } from "./components.js";
+import { bindings, type Slots } from "./slots.js";
+import type { FieldFacts } from "./types.js";
+import { parseExpression } from "@babel/parser";
+import type { RootNode, SourceLocation } from "@vue/compiler-dom";
+import {
+  estimate,
+  size,
+  type Node,
+  type Config,
+  type SkeletonPlan,
+} from "../core/index.js";
+import {
+  attr,
+  directive,
+  expr,
+  pascal,
+  issue,
+  type Source,
+  type El,
+} from "./source.js";
+const tags = new Set(
+  "div article section header footer main aside nav ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col h1 h2 h3 h4 h5 h6 p span strong small em b i blockquote figure figcaption pre code br hr fieldset legend label form address time".split(
+    " ",
+  ),
+);
+const replaced = new Set(
+  "img picture video audio canvas svg button a input select textarea iframe object embed".split(
+    " ",
+  ),
+);
+type Context = {
+  config: Config;
+  id: string;
+  relative: (s: string) => string;
+  resolveModule?: (spec: string, file: string) => Promise<string | undefined>;
+  resolve: (id: string, file: string) => Promise<Source | undefined>;
+  warn: (s: string) => void;
+  facts?: (f: Source, path: string) => Promise<FieldFacts | undefined>;
+};
+export async function plan(
+  owner: Source,
+  boundary: El,
+  ctx: Context,
+): Promise<SkeletonPlan> {
+  const { config: c, relative } = ctx;
+  // A visit represents weight rendered copies under all surrounding loops.
+  const deps = new Set([relative(owner.file)]);
+  let remaining = c.maxNodes;
+  const stack = new Set<string>();
+  let visits = 0;
+  let slots: Slots = new Map();
+  const query = owner.inferred.get(boundary);
+  async function facts(f: Source, path: string, parent?: El) {
+    if (parent && f.localsAt.get(parent)?.includes(path.split(".")[0])) return;
+    if (!ctx.facts || !path || !/^[$\w]+(?:\??\.[$\w]+)*$/.test(path)) return;
+    const result = await ctx.facts(f, path);
+    for (const file of result?.dependencies ?? []) deps.add(relative(file));
+    return result;
+  }
+  function report(f: Source, loc: SourceLocation, code: string, msg: string) {
+    const message = issue(relative(f.file), loc, code, msg);
+    if (
+      (code === "OSS002" && c.unknownComponent === "error") ||
+      c.diagnostics?.failOn === "warning"
+    )
+      throw Error(message);
+    ctx.warn(message);
+  }
+  function base(f: Source, loc: SourceLocation, tag: string): Node {
+    return {
+      kind: "container",
+      tag,
+      origin: {
+        file: relative(f.file),
+        start: loc.start.offset,
+        end: loc.end.offset,
+      },
+      scopes: f.scoped ? [relative(f.file)] : [],
+      classes: [],
+      style: {},
+      attrs: {},
+      children: [],
+      ruleId: "static",
+      evidence: "static",
+    };
+  }
+  async function children(
+    f: Source,
+    nodes: RootNode["children"],
+    weight: number,
+    parent?: El,
+  ) {
+    const result: Node[] = [];
+    let takeAlternative = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.type === 3) continue;
+      if (remaining < weight) {
+        report(
+          f,
+          n.loc,
+          "OSS005",
+          "Node budget reached. Reduce repeats or increase maxNodes.",
+        );
+        break;
+      }
+      if (n.type === 1) {
+        const alternative = !!(directive(n, "else") || directive(n, "else-if"));
+        if (alternative && !takeAlternative) continue;
+        const condition = expr(n, alternative ? "else-if" : "if");
+        takeAlternative = condition === "false";
+        if (takeAlternative) continue;
+        if (alternative && condition && condition !== "true") {
+          report(
+            f,
+            n.loc,
+            "OSS004",
+            "Unknown alternative skipped. Move the condition outside the boundary.",
+          );
+          continue;
+        }
+        result.push(...(await element(f, n, weight)));
+      } else if (n.type === 2 || n.type === 5) {
+        let access = "",
+          field = "",
+          length = 0,
+          dynamic = false;
+        for (; i < nodes.length; i++) {
+          const t = nodes[i];
+          if (t.type === 2) length += t.content.trim().length;
+          else if (t.type === 5) {
+            dynamic = true;
+            const x = t.content.loc.source.trim();
+            access = access ? "-" : x;
+            if (/^[\w$]+(?:\??\.[\w$]+)*$/.test(x)) field = x.split(".").pop()!;
+          } else break;
+        }
+        i--;
+        if (!dynamic && !length) continue;
+        const typed =
+          dynamic && !length && !(parent && attr(parent, "skeleton-width"))
+            ? (await facts(f, access, parent))?.literalWidth
+            : undefined;
+        const widths = estimate(
+          field,
+          !!parent && /^h[1-6]$/.test(parent.tag),
+          parent
+            ? Number(attr(parent, "skeleton-lines")) || undefined
+            : undefined,
+          typed
+            ? typed + "ch"
+            : !dynamic && !Number(parent && attr(parent, "skeleton-lines"))
+              ? length + "ch"
+              : undefined,
+        );
+        for (const [j, w] of widths.entries()) {
+          if (remaining < weight * (j ? 2 : 1)) {
+            report(f, n.loc, "OSS005", "Reduce skeleton-lines.");
+            break;
+          }
+          if (j) {
+            result.push(base(f, n.loc, "br"));
+            remaining -= weight;
+          }
+          const line = base(f, n.loc, "span");
+          line.kind = "text";
+          line.classes = ["ossify-fill", "ossify-line"];
+          line.style.width = w;
+          line.evidence = dynamic ? "inferred" : "static";
+          line.ruleId = typed
+            ? "type-literal"
+            : dynamic
+              ? "field-or-default"
+              : "length";
+          result.push(line);
+          remaining -= weight;
+        }
+      }
+    }
+    return result;
+  }
+  async function element(
+    f: Source,
+    n: El,
+    weight: number,
+    expanded = false,
+  ): Promise<Node[]> {
+    const a = (key: string) => attr(n, key);
+    const tag = n.tag;
+    const warn = (code: string, msg: string) => report(f, n.loc, code, msg);
+    if (++visits > c.maxNodes) {
+      warn("OSS005", "Component expansion limit reached.");
+      return [];
+    }
+    if (
+      a("skeleton-ignore") != null ||
+      ["script", "style", "noscript"].includes(tag)
+    )
+      return [];
+    if (n !== boundary) {
+      for (const condition of [expr(n, "if"), expr(n, "show")]) {
+        if (condition === "false") return [];
+        if (condition && condition !== "true") {
+          warn(
+            "OSS004",
+            "Condition skipped. Move access guards outside the boundary.",
+          );
+          return [];
+        }
+      }
+    }
+    const node = base(f, n.loc, tag);
+    node.classes = (a("class") ?? "")
+      .split(/\s+/)
+      .filter((x) => x && !c.excludeClasses?.includes(x));
+    for (const prop of ["width", "height"]) {
+      const v = a("skeleton-" + prop) ?? a(prop);
+      if (v && size.test(v)) node.style[prop] = v;
+      else if (v && /^\d+$/.test(v)) node.style[prop] = v + "px";
+    }
+    for (const item of (a("style") ?? "").split(";")) {
+      const [k, v] = item.split(":").map((x) => x.trim());
+      if (
+        /^(width|height|min-width|min-height|max-width|max-height|padding|margin|gap|border-radius|flex-basis)$/.test(
+          k,
+        ) &&
+        size.test(v) &&
+        !node.style[k]
+      )
+        node.style[k] = v;
+      if (k === "aspect-ratio" && /^\d+\s*\/\s*\d+$/.test(v)) node.style[k] = v;
+    }
+    if (
+      f.styles.some(
+        (s) =>
+          s.module ||
+          (s.lang && s.lang !== "css") ||
+          /v-bind\(|url\(/.test(s.content),
+      ) ||
+      n.props.some(
+        (p) =>
+          p.type === 7 &&
+          p.name === "bind" &&
+          ["style", "class"].includes(p.arg?.loc.source ?? ""),
+      )
+    )
+      warn(
+        "OSS006",
+        "Check dynamic styles and CSS resources. Set explicit dimensions.",
+      );
+    const block = (reason: string, fallback = false) => {
+      remaining -= weight;
+      node.kind = "shape";
+      node.tag = ["li", "tr", "td", "th", "thead", "tbody", "tfoot"].includes(
+        tag,
+      )
+        ? tag
+        : "span";
+      node.classes.unshift("ossify-fill");
+      node.ruleId = reason;
+      node.evidence = fallback
+        ? "fallback"
+        : a("skeleton-shape")
+          ? "explicit"
+          : "static";
+      return [node];
+    };
+    const loop = expr(n, "for");
+    if (loop && !expanded) {
+      let count = Number(a("skeleton-count")) || 0;
+      let typedCount = false;
+      let adapterCount = false;
+      if (!count) {
+        try {
+          const source = parseExpression(
+            loop
+              .split(/\s+(?:of|in)\s+/)
+              .slice(1)
+              .join(" "),
+          );
+          if (
+            source.type === "ArrayExpression" &&
+            !source.elements.some((x) => x?.type === "SpreadElement")
+          )
+            count = source.elements.length;
+          else {
+            const path = loop
+              .split(/\s+(?:of|in)\s+/)
+              .slice(1)
+              .join(" ")
+              .trim();
+            const page =
+              query?.pageSize &&
+              stack.size === 1 &&
+              stack.has(f.file) &&
+              [query.prop, "props." + query.prop].includes(path)
+                ? query.pageSize
+                : undefined;
+            adapterCount = page !== undefined;
+            const tuple =
+              page === undefined
+                ? (
+                    await facts(
+                      f,
+                      loop
+                        .split(/\s+(?:of|in)\s+/)
+                        .slice(1)
+                        .join(" "),
+                    )
+                  )?.tupleLength
+                : undefined;
+            typedCount = tuple !== undefined;
+            count = page ?? tuple ?? c.repeat.fallback;
+          }
+        } catch {
+          count = c.repeat.fallback;
+        }
+      }
+      if (!count) return [];
+      if (count > c.repeat.max) {
+        warn("OSS005", "List limited to repeat.max.");
+        count = c.repeat.max;
+      }
+      if (count > Math.floor(remaining / weight)) {
+        warn("OSS005", "Reduce nested repeats.");
+        return block("budget", true);
+      }
+      node.kind = "repeat";
+      node.count = count;
+      node.evidence = adapterCount
+        ? "adapter"
+        : a("skeleton-count")
+          ? "explicit"
+          : "inferred";
+      node.ruleId = adapterCount
+        ? "adapter-page-size"
+        : typedCount
+          ? "type-tuple"
+          : a("skeleton-count")
+            ? "repeat-explicit"
+            : "repeat-estimate";
+      node.children = await element(f, n, weight * count, true);
+      if (!node.children.length) return [];
+      return [node];
+    }
+    const rule =
+      a("skeleton-shape") !== undefined
+        ? undefined
+        : await componentRule(c, f, n, ctx.resolveModule);
+    const shape = a("skeleton-shape") ?? rule?.shape;
+    if (shape === "ignore") return [];
+    if (rule?.height && a("skeleton-height") === undefined)
+      node.style.height = rule.height;
+    if (rule?.width && a("skeleton-width") === undefined)
+      node.style.width = rule.width;
+    if (shape === "circle") node.style["border-radius"] = "50%";
+    if (shape === "text") node.classes.push("ossify-line");
+    if (
+      shape ||
+      replaced.has(tag) ||
+      directive(n, "html") ||
+      directive(n, "text")
+    ) {
+      if (
+        f.styles.some((s) =>
+          new RegExp(
+            "(^|[\\\\s,>])" + tag.replace(/[^a-zA-Z0-9-]/g, "") + "[\\\\s:{.]",
+          ).test(s.content),
+        )
+      )
+        warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
+      const result = block(shape ?? "inert");
+      if (rule) {
+        node.evidence = rule.project ? "explicit" : "adapter";
+        node.ruleId = rule.project ? "component-rule" : "adapter-component";
+      }
+      return result;
+    }
+    if (tag === "slot") {
+      const binding = slots.get(a("name") ?? "default") ?? slots.get("*");
+      if (
+        binding?.dynamic ||
+        n.props.some(
+          (p) =>
+            p.type === 7 &&
+            p.name === "bind" &&
+            (!p.arg || p.arg.loc.source === "name"),
+        )
+      ) {
+        warn(
+          "OSS004",
+          "Dynamic or scoped slot. Use a static named slot without parameters.",
+        );
+        return block("dynamic-slot", true);
+      }
+      if (!binding) return children(f, n.children, weight);
+      const previous = slots;
+      slots = binding.outer;
+      // Nested instances supplied by the caller are not recursive imports.
+      const entered = stack.delete(f.file);
+      try {
+        const roots = await children(binding.provider, binding.nodes, weight);
+        function slotted(root: Node) {
+          if (root.kind === "repeat") root.children.forEach(slotted);
+          else (root.slotScopes ??= []).push(relative(f.file));
+        }
+        if (f.scoped) roots.forEach(slotted);
+        return roots;
+      } finally {
+        slots = previous;
+        if (entered) stack.add(f.file);
+      }
+    }
+    if (tag === "template") return children(f, n.children, weight);
+    if (!tags.has(tag)) {
+      const key = tag === "component" ? (a("is") ?? "") : tag;
+      const spec = f.shadowed.has(n)
+        ? undefined
+        : (f.imports.get(key) ?? f.imports.get(pascal(key)));
+      const child = spec ? await ctx.resolve(spec, f.file) : undefined;
+      if (!child?.root) {
+        warn(
+          "OSS002",
+          "Unknown " + tag + ". Configure a component rule or height.",
+        );
+        return block("unknown", true);
+      }
+      deps.add(relative(child.file));
+      if (stack.has(child.file) || stack.size >= c.maxDepth) {
+        warn("OSS005", "Recursive or deep component. Set a component rule.");
+        return block("depth", true);
+      }
+      stack.add(child.file);
+      const outer = slots;
+      slots = bindings(f, n, outer);
+      const roots = await children(child, child.root.children, weight);
+      slots = outer;
+      stack.delete(child.file);
+      if (roots.length === 1 && roots[0].kind !== "repeat") {
+        roots[0].classes.push(...node.classes);
+        roots[0].scopes.push(...node.scopes);
+        Object.assign(roots[0].style, node.style);
+      } else if (node.classes.length)
+        warn("OSS006", "Multiple roots. Add classes inside the component.");
+      return roots;
+    }
+    if (
+      tag === "form" ||
+      tag === "label" ||
+      tag === "fieldset" ||
+      tag === "legend"
+    )
+      node.tag = "div";
+    for (const k of ["colspan", "rowspan"])
+      if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
+        node.attrs[k] = a(k)!;
+    remaining -= weight;
+    node.children = await children(f, n.children, weight, n);
+    return [node];
+  }
+  return {
+    id: ctx.id,
+    schemaVersion: 1,
+    roots: await element(owner, boundary, 1),
+    dependencies: [...deps].sort(),
+  };
+}
+export const runtime = "export const scope=(id,s='')=>id?{[id+s]:''}:{}";
+export function generate(
+  plan: SkeletonPlan,
+  dev = false,
+  intern?: (code: string) => string,
+) {
+  const ids = new Map<string, string>();
+  const q = JSON.stringify;
+  function render(n: Node, root: boolean): string {
+    if (n.kind === "repeat")
+      return (
+        "Array.from({length:" +
+        n.count +
+        "},(_,i)=>h(Fragment,{key:i},[" +
+        n.children.map((x) => render(x, root)).join(",") +
+        "]))"
+      );
+    const scopes = [...new Set(n.scopes)].map((file) => {
+      if (!ids.has(file)) ids.set(file, "S" + ids.size);
+      return "...scope(" + ids.get(file) + ")";
+    });
+    for (const file of new Set(n.slotScopes)) {
+      if (!ids.has(file)) ids.set(file, "S" + ids.size);
+      scopes.push("...scope(" + ids.get(file) + ",'-s')");
+    }
+    const props = {
+      ...n.attrs,
+      class: n.classes.join(" "),
+      style: n.style,
+      ...(root ? { "aria-hidden": "true", "data-ossify": "" } : {}),
+    };
+    return (
+      "h(" +
+      q(n.tag) +
+      ",{..." +
+      q(props) +
+      "," +
+      scopes.join(",") +
+      "},[" +
+      n.children.map((x) => render(x, false)).join(",") +
+      "])"
+    );
+  }
+  const body = plan.roots.map((n) => render(n, true)).join(",");
+  // Compile equivalent render trees once. Scope owners remain live imports
+  // evaluated at draw time, including in cyclic component graphs.
+  if (intern) {
+    const params = [...ids.values()].join(",");
+    const scopes = [...ids.values()].map((id) => id + ".__scopeId").join(",");
+    const template = intern(
+      [
+        "import {h,Fragment} from 'vue'",
+        "import {scope} from 'virtual:ossify-runtime'",
+        "export default (" + params + ")=>[" + body + "]",
+      ].join("\n"),
+    );
+    return [
+      "import draw from " + q(template),
+      "import 'virtual:ossify.css'",
+      ...[...ids].map(
+        ([file, id]) =>
+          "import " + id + " from " + q("virtual:ossify-source/" + file),
+      ),
+      "export default {inheritAttrs:false,render:()=>draw(" + scopes + ")}",
+    ].join("\n");
+  }
+  return [
+    "import {h,Fragment} from 'vue'",
+    "import 'virtual:ossify.css'",
+    ...[...ids].map(
+      ([file, id]) =>
+        "import " + id + " from " + q("virtual:ossify-source/" + file),
+    ),
+    "const scope=(c,s='')=>c.__scopeId?{[c.__scopeId+s]:''}:{}",
+    "const draw=()=>[" + body + "]",
+    dev
+      ? `
+ import {shallowRef} from 'vue'
+ const current=shallowRef(draw)
+ export {draw}
+ if(import.meta.hot){
+ const ref=import.meta.hot.data.current??=current
+ import.meta.hot.accept(next=>{if(next)ref.value=next.draw})
+ }
+ export default {inheritAttrs:false,render(){return (import.meta.hot?.data.current??current).value()}}`
+      : "export default {inheritAttrs:false,render:draw}",
+  ].join("\n");
+}

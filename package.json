@@ -1,0 +1,105 @@
+{
+  "name": "vite-plugin-ossify",
+  "version": "1.0.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs/*.md",
+    "docs/adr/*.md",
+    "docs/smart-report.json",
+    "docs/results/resources.json",
+    "docs/results/summary.json",
+    "examples/smart/*.vue",
+    "examples/smart/*.ts"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/vite-plugin/index.d.ts",
+      "import": "./dist/vite-plugin/index.js"
+    },
+    "./vue-query": {
+      "types": "./dist/adapters/vue-query/index.d.ts",
+      "import": "./dist/adapters/vue-query/index.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "bin": {
+    "ossify": "dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/style.mjs",
+    "dev": "vite playground",
+    "demo": "vite build playground",
+    "check": "vue-tsc --noEmit -p playground && vue-tsc --noEmit -p examples/smart",
+    "test": "pnpm build && pnpm check && vitest run && node tests/browser.mjs && node tests/ssr.mjs && node tests/smart.mjs",
+    "probe": "node tests/probe.mjs",
+    "prepack": "pnpm build",
+    "offline": "pnpm build && pnpm demo && node scripts/offline.mjs",
+    "test:lab": "pnpm offline && node tests/lab.mjs",
+    "test:ssr": "pnpm build && node tests/ssr.mjs",
+    "test:smart": "pnpm build && vitest run tests/smart.test.ts && node tests/smart.mjs",
+    "dev:smart": "vite examples/smart",
+    "demo:smart": "pnpm build && vite build examples/smart && node scripts/offline.mjs --smart",
+    "test:geometry": "pnpm build && node tests/geometry.mjs && node tests/resources.mjs",
+    "test:install": "node tests/install.mjs",
+    "bench": "pnpm build && node benchmarks/run.mjs && node benchmarks/update.mjs && node benchmarks/report.mjs --check",
+    "release:check": "pnpm test && pnpm run test:lab && pnpm run test:geometry && pnpm run bench && pnpm run report && pnpm run test:install && node scripts/publish.mjs",
+    "release:publish": "pnpm run release:check && node scripts/publish.mjs --publish",
+    "report": "node scripts/results.mjs && node tests/report.mjs"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.8.3 <6",
+    "vite": "^7.0.0",
+    "vue": "^3.5.0"
+  },
+  "dependencies": {
+    "@babel/parser": "^8.1.9",
+    "@rollup/pluginutils": "^5.6.1",
+    "magic-string": "^1.5.3"
+  },
+  "devDependencies": {
+    "@babel/types": "^8.1.8",
+    "@tanstack/vue-query": "^5.108.9",
+    "@types/node": "^24.19.5",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/compiler-dom": "3.5.48",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.4"
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  },
+  "license": "MIT",
+  "description": "Compile Vue 3 loading skeletons from SFC templates with Vite.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QahNaaRlN/ossify.git"
+  },
+  "homepage": "https://github.com/QahNaaRlN/ossify#readme",
+  "bugs": {
+    "url": "https://github.com/QahNaaRlN/ossify/issues"
+  },
+  "keywords": [
+    "vue",
+    "vue3",
+    "vite",
+    "vite-plugin",
+    "skeleton",
+    "loading",
+    "ssr",
+    "tanstack-query"
+  ]
+}

@@ -1,0 +1,331 @@
+{
+  "overhead": -1.9907691553551543,
+  "worst": 11.32644800000071,
+  "pass": true,
+  "results": [
+    {
+      "size": 50,
+      "mode": "base",
+      "buildMs": 1972.9844405000003,
+      "peakKiB": 341036,
+      "bytes": 129243,
+      "gzip": 40584,
+      "updateP95": 0,
+      "pipelineP95": 9.373918000000003,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 50,
+      "mode": "explicit",
+      "buildMs": 1915.212979,
+      "peakKiB": 338132,
+      "bytes": 134844,
+      "gzip": 41488,
+      "updateP95": 5.619764999999688,
+      "pipelineP95": 18.20733199999995,
+      "stats": {
+        "parsed": 27,
+        "hits": 28,
+        "pathHits": 18,
+        "inputHits": 3,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 1008.7236535000001,
+        "parse": 41.19403549999936,
+        "resolve": 6.055115499999147,
+        "types": 0,
+        "plan": 1577.231392,
+        "generate": 1.3295630000000074,
+        "serialize": 2.7173134999997615
+      }
+    },
+    {
+      "size": 50,
+      "mode": "manual",
+      "buildMs": 1833.6145725000001,
+      "peakKiB": 335264,
+      "bytes": 131765,
+      "gzip": 40833,
+      "updateP95": 0,
+      "pipelineP95": 8.253375000000233,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 50,
+      "mode": "types",
+      "buildMs": 2090.4501634999997,
+      "peakKiB": 351512,
+      "bytes": 134844,
+      "gzip": 41492,
+      "updateP95": 9.071055000000797,
+      "pipelineP95": 21.336305999999695,
+      "stats": {
+        "parsed": 27,
+        "hits": 28,
+        "pathHits": 18,
+        "inputHits": 3,
+        "planHits": 0,
+        "typeQueries": 39,
+        "services": 1
+      },
+      "timings": {
+        "read": 1911.0392554999999,
+        "parse": 43.21156750000006,
+        "resolve": 8.43089599999962,
+        "types": 129.75168950000045,
+        "plan": 3045.0175975,
+        "generate": 1.4015580000001364,
+        "serialize": 3.005939500000011
+      }
+    },
+    {
+      "size": 50,
+      "mode": "smart",
+      "buildMs": 2074.837618,
+      "peakKiB": 346272,
+      "bytes": 134844,
+      "gzip": 41488,
+      "updateP95": 2.164268999998967,
+      "pipelineP95": 15.54163600000038,
+      "stats": {
+        "parsed": 60,
+        "hits": 35,
+        "pathHits": 18,
+        "inputHits": 0,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 889.7257315000006,
+        "parse": 104.75216349999988,
+        "resolve": 6.264292500001034,
+        "types": 0,
+        "plan": 1577.1245369999997,
+        "generate": 1.357735499999876,
+        "serialize": 3.0837980000003427
+      }
+    },
+    {
+      "size": 500,
+      "mode": "base",
+      "buildMs": 4378.1452895,
+      "peakKiB": 465452,
+      "bytes": 384419,
+      "gzip": 63552,
+      "updateP95": 0,
+      "pipelineP95": 8.654299000000265,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 500,
+      "mode": "explicit",
+      "buildMs": 4290.9865235,
+      "peakKiB": 484308,
+      "bytes": 401133,
+      "gzip": 65742,
+      "updateP95": 2.51088800000025,
+      "pipelineP95": 10.167660999999953,
+      "stats": {
+        "parsed": 207,
+        "hits": 303,
+        "pathHits": 203,
+        "inputHits": 3,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 23797.733938000005,
+        "parse": 119.96382200000028,
+        "resolve": 28.821333000001232,
+        "types": 0,
+        "plan": 28429.65387549999,
+        "generate": 8.900456000000759,
+        "serialize": 7.1421334999997725
+      }
+    },
+    {
+      "size": 500,
+      "mode": "manual",
+      "buildMs": 4331.688967,
+      "peakKiB": 468412,
+      "bytes": 408091,
+      "gzip": 64665,
+      "updateP95": 0,
+      "pipelineP95": 6.006199000000379,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 500,
+      "mode": "types",
+      "buildMs": 5353.243079,
+      "peakKiB": 529764,
+      "bytes": 401133,
+      "gzip": 65748,
+      "updateP95": 4.8672340000002805,
+      "pipelineP95": 11.317903999999544,
+      "stats": {
+        "parsed": 207,
+        "hits": 303,
+        "pathHits": 203,
+        "inputHits": 3,
+        "planHits": 0,
+        "typeQueries": 399,
+        "services": 1
+      },
+      "timings": {
+        "read": 39771.163877,
+        "parse": 122.50769199999922,
+        "resolve": 31.34370100000001,
+        "types": 543.6763919999985,
+        "plan": 47326.05549849999,
+        "generate": 9.805652000001146,
+        "serialize": 6.884720999999786
+      }
+    },
+    {
+      "size": 500,
+      "mode": "smart",
+      "buildMs": 5010.471132000001,
+      "peakKiB": 491736,
+      "bytes": 401133,
+      "gzip": 65742,
+      "updateP95": 3.6575610000008965,
+      "pipelineP95": 16.08742700000039,
+      "stats": {
+        "parsed": 600,
+        "hits": 310,
+        "pathHits": 203,
+        "inputHits": 0,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 26453.1242625,
+        "parse": 349.9969959999954,
+        "resolve": 28.80644249999773,
+        "types": 0,
+        "plan": 31895.36740799999,
+        "generate": 9.74415450000106,
+        "serialize": 7.828943999999524
+      }
+    },
+    {
+      "size": 2000,
+      "mode": "base",
+      "buildMs": 13704.5502795,
+      "peakKiB": 874756,
+      "bytes": 1245647,
+      "gzip": 134843,
+      "updateP95": 0,
+      "pipelineP95": 7.292026000000078,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 2000,
+      "mode": "explicit",
+      "buildMs": 15763.5569755,
+      "peakKiB": 941336,
+      "bytes": 1300150,
+      "gzip": 140526,
+      "updateP95": 2.540343999999095,
+      "pipelineP95": 8.656672000000071,
+      "stats": {
+        "parsed": 888,
+        "hits": 1232,
+        "pathHits": 832,
+        "inputHits": 84,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 163472.55822,
+        "parse": 430.36292550001394,
+        "resolve": 120.81274600000233,
+        "types": 0,
+        "plan": 158189.6008874999,
+        "generate": 38.416367499994976,
+        "serialize": 24.041943999997102
+      }
+    },
+    {
+      "size": 2000,
+      "mode": "manual",
+      "buildMs": 13825.478827500001,
+      "peakKiB": 913976,
+      "bytes": 1340619,
+      "gzip": 138716,
+      "updateP95": 0,
+      "pipelineP95": 4.842964000000393,
+      "stats": {},
+      "timings": {}
+    },
+    {
+      "size": 2000,
+      "mode": "types",
+      "buildMs": 17507.1334995,
+      "peakKiB": 1104996,
+      "bytes": 1300150,
+      "gzip": 140532,
+      "updateP95": 3.9455320000006395,
+      "pipelineP95": 9.497712999999749,
+      "stats": {
+        "parsed": 881,
+        "hits": 1232,
+        "pathHits": 832,
+        "inputHits": 77,
+        "planHits": 0,
+        "typeQueries": 1599,
+        "services": 1
+      },
+      "timings": {
+        "read": 351327.79927649995,
+        "parse": 384.0916159999872,
+        "resolve": 114.21444399997654,
+        "types": 2996.2323089999586,
+        "plan": 342634.670909,
+        "generate": 35.893562000012935,
+        "serialize": 19.584912000000486
+      }
+    },
+    {
+      "size": 2000,
+      "mode": "smart",
+      "buildMs": 15436.196564500002,
+      "peakKiB": 969064,
+      "bytes": 1300150,
+      "gzip": 140526,
+      "updateP95": 11.32644800000071,
+      "pipelineP95": 16.33353899999929,
+      "stats": {
+        "parsed": 2400,
+        "hits": 1300.5,
+        "pathHits": 832,
+        "inputHits": 0,
+        "planHits": 0,
+        "typeQueries": 0,
+        "services": 0
+      },
+      "timings": {
+        "read": 162035.9991205,
+        "parse": 1106.7494229999984,
+        "resolve": 95.78789249998408,
+        "types": 0,
+        "plan": 172003.7537265,
+        "generate": 29.462209499997243,
+        "serialize": 20.178339000001415
+      }
+    }
+  ]
+}
