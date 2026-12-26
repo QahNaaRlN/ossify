@@ -236,3 +236,23 @@ it("resolves physical dependencies of an aliased root without following external
   expect(graph.inside(dir + "/Other.vue")).toBe(false);
   expect((await compile(graph)).roots[0].tag).toBe("div");
 });
+it("follows renamed local re-exports and invalidates their chain", async () => {
+  const { put, compile, server, root } = fixture();
+  put(
+    "Card.vue",
+    '<script setup>import { Tile as LocalTile } from "./index.ts"</script><template><local-tile/></template>',
+  );
+  put("index.ts", 'export { Badge as Tile } from "./ui.ts"');
+  put("ui.ts", 'export { default as Badge } from "./Badge.vue"');
+  put(
+    "Badge.vue",
+    '<template><article class="tile"><p>{{ label }}</p></article></template>',
+  );
+  const first = await compile();
+  expect(first.roots[0].tag).toBe("article");
+  expect(server.invalidate(root + "/index.ts").size).toBeGreaterThan(0);
+  await compile();
+  put("ui.ts", 'export { Tile as Badge } from "./index.ts"');
+  server.invalidate(root + "/ui.ts");
+  expect((await compile()).roots[0].ruleId).toBe("unknown");
+});

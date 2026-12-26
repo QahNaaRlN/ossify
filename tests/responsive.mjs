@@ -49,12 +49,22 @@ try {
     <div class="frame"><div class="wide" v-skeleton="loading">
       <div class="row"><button class="fixed" v-for="item in items">{{ item }}</button></div>
     </div></div>
+    <div v-skeleton="loading" class="empty"><p v-if="unknown">{{ value }}</p></div>
+    <div class="frame"><div class="flex split" v-skeleton="loading">
+      <div class="flex flex-col flex-1"><span>{{ label }}</span></div>
+      <div class="flex flex-col shrink-0 panel"><div class="flex">
+        <div v-for="i in items" class="flex flex-col shrink-0 amount"><span>{{ amount }}</span></div>
+      </div></div>
+    </div></div>
     <button @click="loading=false">Ready</button>
   </template>
   <style>
   .row{display:flex}.column{display:flex;flex-direction:column;gap:4px;line-height:20px}
   .pair{justify-content:space-between}.pair>span:first-child{min-width:0}.pair>span:last-child,.sibling{flex-shrink:0}
   .sibling{width:64px}
+  .flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1}
+  .shrink-0{flex-shrink:0}.panel{width:380px}.amount{width:140px}
+  .empty{display:flex;min-height:0;overflow:hidden}
   .frame{width:335px}
   .wide{width:100%}.fixed{width:140px;flex-shrink:0}
   .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -81,13 +91,29 @@ try {
   assert.equal(
     await page
       .locator(".frame")
-      .last()
+      .nth(1)
       .evaluate((el) => el.scrollWidth),
     335,
   );
   assert.equal(
     await page.locator(".chips").evaluate((el) => el.offsetHeight),
     34,
+  );
+  assert(
+    await page.locator(".empty").evaluate((el) => el.offsetHeight > 0),
+    "collapsed guarded flex",
+  );
+  assert(
+    await page.locator(".split").evaluate((el) => {
+      const lead = el.firstElementChild.getBoundingClientRect();
+      const panel = el.lastElementChild.getBoundingClientRect();
+      return (
+        lead.width > 0 &&
+        lead.bottom <= panel.top &&
+        el.scrollWidth <= el.clientWidth
+      );
+    }),
+    "collapsed or clipped split columns",
   );
   const sizes = await page
     .locator(".pair .ossify-line")

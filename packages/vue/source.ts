@@ -43,6 +43,132 @@ export function issue(
     message
   );
 }
+// Only accept a direct length comparison. Do not invoke composables or getters.
+function listChecks(
+  program: Program | undefined,
+  origins: Map<string, ImportInfo>,
+) {
+  const checks = new Map<string, string>();
+  for (const node of program?.body ?? []) {
+    if (node.type !== "VariableDeclaration" || node.kind !== "const") continue;
+    for (const { id, init } of node.declarations) {
+      if (
+        id.type !== "Identifier" ||
+        init?.type !== "CallExpression" ||
+        init.callee.type !== "Identifier"
+      )
+        continue;
+      const origin = origins.get(init.callee.name);
+      const getter = init.arguments[0];
+      if (
+        origin?.source !== "vue" ||
+        origin.exportName !== "computed" ||
+        getter?.type !== "ArrowFunctionExpression" ||
+        getter.params.length ||
+        getter.async
+      )
+        continue;
+      const test = getter.body;
+      if (
+        test.type !== "BinaryExpression" ||
+        test.operator !== ">" ||
+        test.right.type !== "NumericLiteral" ||
+        test.right.value !== 0
+      )
+        continue;
+      const length = test.left;
+      if (
+        length.type !== "MemberExpression" ||
+        length.computed ||
+        length.property.type !== "Identifier" ||
+        length.property.name !== "length"
+      )
+        continue;
+      const ref = length.object;
+      if (
+        ref.type === "MemberExpression" &&
+        !ref.computed &&
+        ref.property.type === "Identifier" &&
+        ref.property.name === "value" &&
+        ref.object.type === "Identifier"
+      )
+        checks.set(id.name, ref.object.name);
+    }
+  }
+  return checks;
+}
+// Only nullable object props with an actual field read can justify a data branch.
+function dataPaths(program?: Program) {
+  const paths = new Set<string>();
+  if (!program) return paths;
+  const shadowed = new Set<string>();
+  for (const node of program.body) {
+    if (node.type === "ImportDeclaration")
+      for (const spec of node.specifiers) shadowed.add(spec.local.name);
+    if (node.type === "VariableDeclaration")
+      for (const decl of node.declarations)
+        if (decl.id.type === "Identifier") shadowed.add(decl.id.name);
+    if (node.type === "FunctionDeclaration" && node.id)
+      shadowed.add(node.id.name);
+  }
+  for (const node of program.body) {
+    if (node.type !== "VariableDeclaration" || node.kind !== "const") continue;
+    for (const decl of node.declarations) {
+      if (decl.id.type !== "Identifier") continue;
+      let call = decl.init;
+      if (
+        call?.type === "CallExpression" &&
+        call.callee.type === "Identifier" &&
+        call.callee.name === "withDefaults" &&
+        call.arguments[0]?.type === "CallExpression"
+      )
+        call = call.arguments[0];
+      if (
+        call?.type !== "CallExpression" ||
+        call.callee.type !== "Identifier" ||
+        call.callee.name !== "defineProps" ||
+        call.typeArguments?.type !== "TSTypeParameterInstantiation"
+      )
+        continue;
+      const shape = call.typeArguments.params[0];
+      const ref =
+        shape?.type === "TSTypeReference" &&
+        shape.typeName.type === "Identifier"
+          ? shape.typeName.name
+          : undefined;
+      const local = program.body.find(
+        (x) => x.type === "TSInterfaceDeclaration" && x.id.name === ref,
+      );
+      const fields =
+        shape?.type === "TSTypeLiteral"
+          ? shape.members
+          : local?.type === "TSInterfaceDeclaration"
+            ? local.body.body
+            : [];
+      for (const field of fields) {
+        if (
+          field.type !== "TSPropertySignature" ||
+          field.computed ||
+          field.key.type !== "Identifier"
+        )
+          continue;
+        const t = field.typeAnnotation?.typeAnnotation;
+        if (
+          t?.type !== "TSUnionType" ||
+          t.types.length !== 2 ||
+          !t.types.some((v) => v.type === "TSNullKeyword") ||
+          !t.types.some(
+            (v) => v.type === "TSTypeLiteral" || v.type === "TSTypeReference",
+          )
+        )
+          continue;
+        paths.add(decl.id.name + "." + field.key.name);
+        if (!shadowed.has(field.key.name)) paths.add(field.key.name);
+      }
+    }
+  }
+  return paths;
+}
 export function read(
   file: string,
   code: string,
@@ -224,6 +350,8 @@ export function read(
   return {
     file,
     origins,
+    dataPaths: dataPaths(program),
+    listChecks: listChecks(program, origins),
     inferred,
     skipped,
     root,

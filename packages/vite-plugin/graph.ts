@@ -1,3 +1,4 @@
+import { parse as parseModule } from "@babel/parser";
 import { realpathSync } from "node:fs";
 import { normalizePath } from "vite";
 import { readFile, realpath } from "node:fs/promises";
@@ -8,6 +9,42 @@ import { read, type Source, type El } from "../vue/source.js";
 import { plan } from "../vue/plan.js";
 import { createProvider } from "../vue/types.js";
 import type { Config, SkeletonPlan } from "../core/index.js";
+// Follow explicit ESM re-exports only. Never load a module through the runtime.
+function reexports(source: string) {
+  const links = new Map<string, { source: string; name: string }>();
+  try {
+    for (const statement of parseModule(source, {
+      sourceType: "module",
+      plugins: ["typescript"],
+    }).program.body) {
+      if (
+        statement.type !== "ExportNamedDeclaration" ||
+        !statement.source ||
+        statement.exportKind === "type"
+      )
+        continue;
+      for (const binding of statement.specifiers) {
+        if (
+          binding.type !== "ExportSpecifier" ||
+          binding.exportKind === "type" ||
+          binding.exported.type !== "Identifier"
+        )
+          continue;
+        links.set(binding.exported.name, {
+          source: statement.source.value,
+          name:
+            binding.local.type === "Identifier"
+              ? binding.local.name
+              : binding.local.value,
+        });
+      }
+    }
+  } catch {
+    links.clear();
+  }
+  return links;
+}
+
 export type Resolve = (id: string, file: string) => Promise<string | undefined>;
 export const hash = (s: string) =>
   createHash("sha256").update(s).digest("hex").slice(0, 20);
@@ -271,29 +308,56 @@ export class Graph {
                 ":1:1 Boundary changed. Reload the parent component.",
             );
           const start = performance.now();
+          const barrels = new Map<string, ReturnType<typeof reexports>>();
           const tree = await plan(owner, n, {
             config: this.config,
             id,
             relative: this.rel,
             warn: (m) => warnings.push(m),
             resolveModule: resolve,
-            resolve: async (spec, from) => {
-              const t = performance.now();
-              const resolved = await resolve(spec, from);
-              this.timings.resolve += performance.now() - t;
-              if (!resolved?.endsWith(".vue") || !this.inside(resolved)) return;
-              track(resolved);
-              const target = await this.physical(resolved);
-              const physicalRelative = path.relative(this.physicalRoot, target);
-              if (
-                physicalRelative === ".." ||
-                physicalRelative.startsWith(".." + path.sep) ||
-                path.isAbsolute(physicalRelative) ||
-                !this.inside(target)
-              )
-                return;
-              track(target);
-              return this.get(target);
+            resolve: async (spec, from, name = "default") => {
+              const visited = new Set<string>();
+              for (let hop = 0; hop <= 12; hop++) {
+                const t = performance.now();
+                const resolved = await resolve(spec, from);
+                this.timings.resolve += performance.now() - t;
+                if (
+                  !resolved ||
+                  !/\.(?:vue|[cm]?[jt]s)$/.test(resolved) ||
+                  !this.inside(resolved)
+                )
+                  return;
+                track(resolved);
+                const target = await this.physical(resolved);
+                const physicalRelative = path.relative(
+                  this.physicalRoot,
+                  target,
+                );
+                if (
+                  physicalRelative === ".." ||
+                  physicalRelative.startsWith(".." + path.sep) ||
+                  path.isAbsolute(physicalRelative) ||
+                  !this.inside(target)
+                )
+                  return;
+                track(target);
+                if (target.endsWith(".vue"))
+                  return name === "default" ? this.get(target) : undefined;
+                const key = target + "#" + name;
+                if (visited.has(key)) return;
+                visited.add(key);
+                let links = barrels.get(target);
+                if (!links) {
+                  links = reexports(await readFile(target, "utf8"));
+                  barrels.set(target, links);
+                }
+                const next = links.get(name);
+                if (!next) return;
+                spec = next.source;
+                name = next.name;
+                from = target;
+              }
+              return;
             },
             facts:
               this.config.typeAnalysis === "on-demand"

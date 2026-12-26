@@ -34,7 +34,11 @@ type Context = {
   id: string;
   relative: (s: string) => string;
   resolveModule?: (spec: string, file: string) => Promise<string | undefined>;
-  resolve: (id: string, file: string) => Promise<Source | undefined>;
+  resolve: (
+    id: string,
+    file: string,
+    name?: string,
+  ) => Promise<Source | undefined>;
   warn: (s: string) => void;
   facts?: (f: Source, path: string) => Promise<FieldFacts | undefined>;
 };
@@ -88,6 +92,60 @@ export async function plan(
       evidence: "static",
     };
   }
+  function readsData(f: Source, n: El, path: string): boolean {
+    const list = f.listChecks.get(path);
+    if (list && !f.localsAt.get(n)?.includes(path)) {
+      const matches = (el: El): boolean => {
+        if (f.localsAt.get(el)?.includes(list)) return false;
+        const loop = expr(el, "for");
+        if (loop) return loop.split(/\s+(?:of|in)\s+/)[1]?.trim() === list;
+        return el.children.some(
+          (c) =>
+            c.type === 1 &&
+            !directive(c, "if") &&
+            !directive(c, "else-if") &&
+            !directive(c, "else") &&
+            matches(c),
+        );
+      };
+      return matches(n);
+    }
+    if (
+      !f.dataPaths.has(path) ||
+      f.localsAt.get(n)?.includes(path.split(".")[0])
+    )
+      return false;
+    function reads(value: string) {
+      const suffix = value.trim().slice(path.length);
+      return (
+        value.trim().startsWith(path) &&
+        /^\??\.[$\w]+(?:\s*\?\?\s*(?:''|""))?$/.test(suffix)
+      );
+    }
+    function visit(el: El): boolean {
+      if (f.localsAt.get(el)?.includes(path.split(".")[0])) return false;
+      if (
+        el.props.some(
+          (p) =>
+            p.type === 7 &&
+            p.name === "bind" &&
+            p.exp &&
+            reads(p.exp.loc.source),
+        )
+      )
+        return true;
+      return el.children.some((c) =>
+        c.type === 5
+          ? reads(c.content.loc.source)
+          : c.type === 1 &&
+            !directive(c, "if") &&
+            !directive(c, "else-if") &&
+            !directive(c, "else") &&
+            visit(c),
+      );
+    }
+    return visit(n);
+  }
   async function children(
     f: Source,
     nodes: RootNode["children"],
@@ -96,6 +154,7 @@ export async function plan(
   ) {
     const result: Node[] = [];
     let takeAlternative = false;
+    let absent: string | undefined;
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       if (n.type === 3) continue;
@@ -110,11 +169,28 @@ export async function plan(
       }
       if (n.type === 1) {
         const alternative = !!(directive(n, "else") || directive(n, "else-if"));
-        if (alternative && !takeAlternative) continue;
         const condition = expr(n, alternative ? "else-if" : "if");
+        // Only a direct predecessor requiring !data is disjoint from data.
+        const dataAlternative =
+          alternative &&
+          !!condition &&
+          (takeAlternative || absent === condition) &&
+          readsData(f, n, condition);
+        absent =
+          !alternative && condition
+            ? /^(?:[$\w]+(?:\.[$\w]+)*\s*&&\s*)?!\s*([$\w]+(?:\.[$\w]+)?)$/.exec(
+                condition,
+              )?.[1]
+            : undefined;
+        if (alternative && !takeAlternative && !dataAlternative) continue;
         takeAlternative = condition === "false";
         if (takeAlternative) continue;
-        if (alternative && condition && condition !== "true") {
+        if (
+          alternative &&
+          !dataAlternative &&
+          condition &&
+          condition !== "true"
+        ) {
           skippedCondition = true;
           report(
             f,
@@ -221,7 +297,9 @@ export async function plan(
     )
       return [];
     if (n !== boundary) {
-      for (const condition of [expr(n, "if"), expr(n, "show")]) {
+      for (const type of ["if", "show"]) {
+        const condition = expr(n, type);
+        if (type === "if" && condition && readsData(f, n, condition)) continue;
         if (condition === "false") return [];
         if (condition && condition !== "true") {
           skippedCondition = true;
@@ -484,10 +562,23 @@ export async function plan(
     if (tag === "template") return children(f, n.children, weight);
     if (!tags.has(tag)) {
       const key = tag === "component" ? (a("is") ?? "") : tag;
-      const spec = f.shadowed.has(n)
+      const origin = f.shadowed.has(n)
         ? undefined
-        : (f.imports.get(key) ?? f.imports.get(pascal(key)));
-      const child = spec ? await ctx.resolve(spec, f.file) : undefined;
+        : (f.origins.get(key) ?? f.origins.get(pascal(key)));
+      if (
+        !f.shadowed.has(n) &&
+        (!origin || origin.source === "vue") &&
+        ["Transition", "TransitionGroup"].includes(
+          origin?.exportName ?? pascal(tag),
+        ) &&
+        !a("tag") &&
+        !directive(n, "bind")
+      ) {
+        return children(f, n.children, weight);
+      }
+      const child = origin
+        ? await ctx.resolve(origin.source, f.file, origin.exportName)
+        : undefined;
       if (!child?.root) {
         warn(
           "OSS002",
@@ -526,6 +617,18 @@ export async function plan(
         node.attrs[k] = a(k)!;
     remaining -= weight;
     node.children = await children(f, n.children, weight, n);
+    // A non-shrinking panel can starve the flexible column on narrow cards.
+    const columns = node.children;
+    if (
+      node.classes.includes("flex") &&
+      !node.classes.includes("flex-col") &&
+      columns.length === 2 &&
+      columns.every((child) => child.classes.includes("flex-col")) &&
+      columns.some((child) => child.classes.includes("flex-1")) &&
+      columns.some((child) => child.classes.includes("shrink-0"))
+    ) {
+      node.classes.push("ossify-split");
+    }
     return [node];
   }
   const roots = await element(owner, boundary, 1);
