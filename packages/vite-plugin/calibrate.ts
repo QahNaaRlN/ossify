@@ -1,3 +1,5 @@
+import { readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
 import { renderFlow } from "./responsive.js";
 import type { FlowSample } from "./flow.js";
 import type { measureLayout } from "./measure.js";
@@ -7,7 +9,31 @@ import { createHash } from "node:crypto";
 import type { TemplateChildNode } from "@vue/compiler-dom";
 
 type Sample = ReturnType<typeof measureLayout>;
+// Include normalized filenames so moving or redirecting a dependency invalidates a sample.
+export function layoutSignature(
+  root: string,
+  files: Iterable<string>,
+  owner?: { file: string; code: string },
+) {
+  const base = realpathSync.native(root);
+  const sources = new Map<string, string>();
+  for (const file of files) {
+    const target = realpathSync.native(path.resolve(root, file));
+    const rel = path.relative(base, target).split(path.sep).join("/");
+    check(rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel));
+    sources.set(
+      rel,
+      owner?.file === file ? owner.code : readFileSync(target, "utf8"),
+    );
+  }
+  check(sources.size);
+  const hash = createHash("sha256").update("ossify-layout-v1");
+  for (const key of [...sources.keys()].sort())
+    hash.update(JSON.stringify([key, sources.get(key)]));
+  return hash.digest("hex");
+}
 export interface LayoutProfile {
+  signature?: string;
   flow?: Record<string, FlowSample[]>;
   regions: Record<string, Sample[]>;
   defaults?: Record<string, number | boolean | string | null>;

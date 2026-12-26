@@ -18,6 +18,28 @@ export type Options = {
 };
 export const size = /^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ch|%))$/;
 export function configure(opts: Options) {
+  const invalid = () => {
+    throw Error(
+      "OSS008 Invalid Ossify configuration. Check explicit mode, dimensions and limits.",
+    );
+  };
+  const record = (v: unknown) =>
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    (Object.getPrototypeOf(v) === Object.prototype ||
+      Object.getPrototypeOf(v) === null);
+  if (
+    !record(opts) ||
+    [opts.repeat, opts.components, opts.diagnostics].some(
+      (v) => v !== undefined && !record(v),
+    ) ||
+    (Object.hasOwn(opts, "components") && opts.components === undefined) ||
+    opts.adapters === null ||
+    opts.typeAnalysis === null ||
+    opts.diagnostics?.failOn === null
+  )
+    invalid();
   const config = {
     mode: "explicit",
     motion: "pulse",
@@ -27,11 +49,6 @@ export function configure(opts: Options) {
     components: {},
     ...opts,
     repeat: { max: 24, fallback: 3, ...opts.repeat },
-  };
-  const invalid = () => {
-    throw Error(
-      "OSS008 Invalid Ossify configuration. Check explicit mode, dimensions and limits.",
-    );
   };
   if (
     Object.keys(opts).some(
@@ -105,11 +122,16 @@ export function configure(opts: Options) {
     invalid();
   for (const r of Object.values(config.components))
     if (
-      !r ||
+      !record(r) ||
+      Object.keys(r).some(
+        (key) => !["shape", "width", "height", "sizeFromProp"].includes(key),
+      ) ||
       (r.sizeFromProp !== undefined &&
         (typeof r.sizeFromProp !== "string" || !r.sizeFromProp)) ||
       !["text", "rect", "circle", "ignore"].includes(r.shape) ||
-      [r.width, r.height].some((x) => x != null && !size.test(x))
+      [r.width, r.height].some(
+        (x) => x !== undefined && (typeof x !== "string" || !size.test(x)),
+      )
     )
       invalid();
   return {

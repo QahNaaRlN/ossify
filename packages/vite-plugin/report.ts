@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { normalizePath } from "vite";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
@@ -80,7 +81,28 @@ export async function inspect(
   accept: (file: string) => boolean,
   validate: (f: Source, n: El) => void,
   resolve: Resolve,
+  explain = false,
 ) {
+  const explanations: Array<
+    Pick<Node, "origin" | "ruleId" | "evidence"> & {
+      id: string;
+      reason: string;
+    }
+  > = [];
+  function describe(nodes: Node[], id: string) {
+    for (const { origin, evidence, ruleId, children } of nodes) {
+      explanations.push({
+        origin,
+        evidence,
+        ruleId,
+        id,
+        reason:
+          reasons[ruleId] ??
+          "Preserve the static element or requested placeholder geometry.",
+      });
+      describe(children, id);
+    }
+  }
   const start = performance.now();
   const modules = new Set<string>();
   const diagnostics = new Map<string, ReturnType<typeof diagnostic>>();
@@ -140,6 +162,7 @@ export async function inspect(
         for (const w of warnings) record(w, "warning");
         if (!modules.has(id)) {
           const now = performance.now();
+          if (explain) describe(tree.roots, id);
           generate(tree);
           graph.timings.generate += performance.now() - now;
           counts.fallbacks += fallbackCount(tree.roots);
@@ -177,7 +200,7 @@ export async function inspect(
   return {
     schemaVersion: 1,
     versions: {
-      ossify: "1.0.0",
+      ossify: createRequire(import.meta.url)("../../package.json").version,
       node: process.versions.node,
       vite,
       vue,
@@ -186,6 +209,31 @@ export async function inspect(
     counts,
     timingsMs: { ...graph.timings, total: performance.now() - start },
     diagnostics: list,
+    ...(explain ? { explanations } : {}),
   };
 }
 export type Report = Awaited<ReturnType<typeof inspect>>;
+
+const reasons: Record<string, string> = {
+  "field-or-default":
+    "Estimate text width from the field name or the default for this element.",
+  length: "Use the length of the static text in character units.",
+  "type-literal": "Use the width of the inferred literal type.",
+  "responsive-text":
+    "Use container width to select extra lines for a text fragment.",
+  "adapter-page-size": "Use the page size reported by the query adapter.",
+  "type-tuple": "Use the inferred tuple length.",
+  "repeat-explicit": "Use the explicit repeat count.",
+  "repeat-estimate":
+    "Use a literal collection size or the bounded fallback count.",
+  "component-rule": "Use the configured component shape and dimensions.",
+  "adapter-component": "Use the matching UI adapter rule.",
+  "replaced-selector":
+    "Tag-specific styles may be lost on the inert replacement.",
+  budget: "Replace the subtree to stay within the expansion budget.",
+  unknown: "Use one block because no local component could be analyzed.",
+  depth: "Stop at a recursive edge or the depth limit.",
+  "dynamic-slot": "Use a block for an unresolved slot.",
+  "conditional-fallback": "Reserve space for omitted conditional content.",
+  inert: "Replace interactive or external content with an inert shape.",
+};

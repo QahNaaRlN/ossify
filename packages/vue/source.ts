@@ -246,16 +246,21 @@ export function read(
   ) {
     for (const n of nodes) {
       if (n.type !== 1) continue;
-      const scope = [
-        ...locals,
-        ...[
-          expr(n, "for")?.split(/\s+(?:of|in)\s+/)[0],
-          expr(n, "slot"),
-        ].flatMap(
-          (x) =>
-            x?.match(/[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/gu) ?? [],
-        ),
-      ];
+      const scope =
+        directive(n, "for") || directive(n, "slot")
+          ? [
+              ...locals,
+              ...[
+                expr(n, "for")?.split(/\s+(?:of|in)\s+/)[0],
+                expr(n, "slot"),
+              ].flatMap(
+                (x) =>
+                  x?.match(
+                    /[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*/gu,
+                  ) ?? [],
+              ),
+            ]
+          : locals;
       localsAt.set(n, scope);
       if (scope.includes(pascal(n.tag)) || scope.includes(n.tag))
         shadowed.add(n);
@@ -347,11 +352,17 @@ export function read(
       : { inferred: new Map<El, Inferred>(), skipped: [] as Skip[] };
   boundaries.push(...inferred.keys());
   boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
+  let paths: ReturnType<typeof dataPaths> | undefined,
+    checks: ReturnType<typeof listChecks> | undefined;
   return {
     file,
     origins,
-    dataPaths: dataPaths(program),
-    listChecks: listChecks(program, origins),
+    get dataPaths() {
+      return (paths ??= dataPaths(program));
+    },
+    get listChecks() {
+      return (checks ??= listChecks(program, origins));
+    },
     inferred,
     skipped,
     root,

@@ -1,3 +1,4 @@
+import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
 import type { FieldFacts } from "./types.js";
@@ -29,6 +30,51 @@ const replaced = new Set(
     " ",
   ),
 );
+// Fold only scalar literals. Never resolve identifiers, access properties or call code.
+function conditionValue(condition?: string) {
+  if (!condition || (!condition.includes("===") && !condition.includes("!==")))
+    return condition;
+  try {
+    const e = parseExpression(condition);
+    if (
+      e.type === "BinaryExpression" &&
+      (e.operator === "===" || e.operator === "!==")
+    ) {
+      const scalar = (v: typeof e.left | typeof e.right) =>
+        v.type === "StringLiteral" ||
+        v.type === "NumericLiteral" ||
+        v.type === "BooleanLiteral"
+          ? v.value
+          : v.type === "NullLiteral"
+            ? null
+            : undefined;
+      const left = scalar(e.left),
+        right = scalar(e.right);
+      if (left !== undefined && right !== undefined)
+        return String((left === right) === (e.operator === "==="));
+    }
+  } catch {
+    /* Leave unknown branches to the conservative handler. */
+  }
+  return condition;
+}
+function staticTarget(n: El) {
+  let target = attr(n, "is");
+  for (const p of n.props) {
+    if (p.type !== 7 || p.name !== "bind") continue;
+    if (!p.arg || p.arg.type !== 4 || !p.arg.isStatic) return "";
+    if (p.arg.content !== "is") continue;
+    if (target !== undefined || !p.exp) return "";
+    try {
+      const x = parseExpression(p.exp.loc.source);
+      if (x.type !== "StringLiteral") return "";
+      target = x.value;
+    } catch {
+      return "";
+    }
+  }
+  return target ?? "";
+}
 type Context = {
   config: Config;
   id: string;
@@ -51,12 +97,16 @@ export async function plan(
   // A visit represents weight rendered copies under all surrounding loops.
   const deps = new Set([relative(owner.file)]);
   let remaining = c.maxNodes;
+  const hasRules =
+    Object.keys(c.components).length > 0 ||
+    c.adapters.some((a) => a.matchComponent);
   const fluid = new Set<Node>();
   const stack = new Set<string>();
   let visits = 0;
   let estimatedDepth = 0;
   let skippedCondition = false;
   let slots: Slots = new Map();
+  const supplied = new WeakMap<Slots, Record<string, SkeletonNode[]>>();
   const query = owner.inferred.get(boundary);
   async function facts(f: Source, path: string, parent?: El) {
     if (parent && f.localsAt.get(parent)?.includes(path.split(".")[0])) return;
@@ -169,7 +219,9 @@ export async function plan(
       }
       if (n.type === 1) {
         const alternative = !!(directive(n, "else") || directive(n, "else-if"));
-        const condition = expr(n, alternative ? "else-if" : "if");
+        const condition = conditionValue(
+          expr(n, alternative ? "else-if" : "if"),
+        );
         // Only a direct predecessor requiring !data is disjoint from data.
         const dataAlternative =
           alternative &&
@@ -289,7 +341,13 @@ export async function plan(
     const warn = (code: string, msg: string) => report(f, n.loc, code, msg);
     if (++visits > c.maxNodes) {
       warn("OSS005", "Component expansion limit reached.");
-      return [];
+      const box = base(f, n.loc, "span");
+      box.kind = "shape";
+      box.classes = ["ossify-fill"];
+      box.ruleId = "budget";
+      box.evidence = "fallback";
+      remaining -= weight;
+      return [box];
     }
     if (
       a("skeleton-ignore") != null ||
@@ -298,7 +356,7 @@ export async function plan(
       return [];
     if (n !== boundary) {
       for (const type of ["if", "show"]) {
-        const condition = expr(n, type);
+        const condition = conditionValue(expr(n, type));
         if (type === "if" && condition && readsData(f, n, condition)) continue;
         if (condition === "false") return [];
         if (condition && condition !== "true") {
@@ -481,10 +539,9 @@ export async function plan(
       if (!node.children.length) return [];
       return [node];
     }
-    const rule =
-      a("skeleton-shape") !== undefined
-        ? undefined
-        : await componentRule(c, f, n, ctx.resolveModule);
+    const rule = hasRules
+      ? await componentRule(c, f, n, ctx.resolveModule)
+      : undefined;
     const shape = a("skeleton-shape") ?? rule?.shape;
     if (shape === "ignore") return [];
     if (rule?.height && a("skeleton-height") === undefined)
@@ -499,15 +556,20 @@ export async function plan(
       directive(n, "html") ||
       directive(n, "text")
     ) {
-      if (
-        f.styles.some((s) =>
-          new RegExp(
-            "(^|[\\\\s,>])" + tag.replace(/[^a-zA-Z0-9-]/g, "") + "[\\\\s:{.]",
-          ).test(s.content),
-        )
-      )
+      const lostSelector = f.styles.some((s) =>
+        new RegExp(
+          "(^|[\\s,>+~{])" +
+            tag.replace(/[^a-zA-Z0-9-]/g, "") +
+            "(?=[\\s:{.#>+~,\\[])",
+        ).test(s.content),
+      );
+      if (lostSelector)
         warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
       const result = block(shape ?? "inert");
+      if (lostSelector && node.evidence === "static") {
+        node.evidence = "inferred";
+        node.ruleId = "replaced-selector";
+      }
       if (
         !shape &&
         tag === "button" &&
@@ -518,7 +580,7 @@ export async function plan(
       ) {
         node.classes.push("ossify-button");
       }
-      if (rule) {
+      if (rule && a("skeleton-shape") === undefined) {
         node.evidence = rule.project ? "explicit" : "adapter";
         node.ruleId = rule.project ? "component-rule" : "adapter-component";
       }
@@ -553,6 +615,10 @@ export async function plan(
           else (root.slotScopes ??= []).push(relative(f.file));
         }
         if (f.scoped) roots.forEach(slotted);
+        const capture = supplied.get(previous);
+        const name = a("name") ?? "default";
+        if (capture && !Object.hasOwn(capture, name))
+          capture[name] = project(roots, "references");
         return roots;
       } finally {
         slots = previous;
@@ -561,10 +627,12 @@ export async function plan(
     }
     if (tag === "template") return children(f, n.children, weight);
     if (!tags.has(tag)) {
-      const key = tag === "component" ? (a("is") ?? "") : tag;
-      const origin = f.shadowed.has(n)
-        ? undefined
-        : (f.origins.get(key) ?? f.origins.get(pascal(key)));
+      const key = tag === "component" ? staticTarget(n) : tag;
+      const origin =
+        f.shadowed.has(n) ||
+        f.localsAt.get(n)?.some((name) => name === key || name === pascal(key))
+          ? undefined
+          : (f.origins.get(key) ?? f.origins.get(pascal(key)));
       if (
         !f.shadowed.has(n) &&
         (!origin || origin.source === "vue") &&
@@ -576,9 +644,24 @@ export async function plan(
       ) {
         return children(f, n.children, weight);
       }
-      const child = origin
-        ? await ctx.resolve(origin.source, f.file, origin.exportName)
-        : undefined;
+      let child: Source | undefined;
+      if (origin) {
+        try {
+          child = await ctx.resolve(origin.source, f.file, origin.exportName);
+        } catch (error) {
+          // Only syntax errors in dependent SFCs are eligible for OSS002.
+          // Configuration, invalid hints and resolver failures must surface.
+          if (!(error instanceof Error && error.message.startsWith("OSS009 ")))
+            throw error;
+          warn(
+            "OSS002",
+            "Cannot parse " +
+              tag +
+              ". Fix the imported component or set a component rule.",
+          );
+          return block("unknown", true);
+        }
+      }
       if (!child?.root) {
         warn(
           "OSS002",
@@ -594,7 +677,16 @@ export async function plan(
       stack.add(child.file);
       const outer = slots;
       slots = bindings(f, n, outer);
+      const contents: Record<string, SkeletonNode[]> = Object.create(null);
+      if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);
+      if (roots.length)
+        references.set(roots[0], {
+          node,
+          ref: relative(child.file),
+          size: roots.length,
+          slots: contents,
+        });
       slots = outer;
       stack.delete(child.file);
       if (roots.length === 1 && roots[0].kind !== "repeat") {
@@ -615,6 +707,15 @@ export async function plan(
     for (const k of ["colspan", "rowspan"])
       if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
         node.attrs[k] = a(k)!;
+    // Spend the last available node on a visible replacement, not an
+    // empty container whose children cannot fit. A repeat carries its weight.
+    if (
+      remaining < 2 * weight &&
+      n.children.some((child) => child.type !== 3)
+    ) {
+      warn("OSS005", "Insufficient space for descendants. Increase maxNodes.");
+      return block("budget", true);
+    }
     remaining -= weight;
     node.children = await children(f, n.children, weight, n);
     // A non-shrinking panel can starve the flexible column on narrow cards.

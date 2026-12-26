@@ -75,7 +75,10 @@ it("recovers after parse errors and renames without reusing stale plans", async 
   const card = root + "/Card.vue";
   put("Card.vue", "<template><p></template>");
   server.invalidate(card);
-  await expect(compile()).rejects.toThrow("OSS009");
+  await expect(server.get(card)).rejects.toThrow("OSS009");
+  const fallback = await compile();
+  expect(fallback.roots[0].ruleId).toBe("unknown");
+  expect(server.invalidate(card).has(fallback.id)).toBe(true);
   put("Card.vue", "<template><section/></template>");
   server.invalidate(card);
   expect((await compile()).roots[0].tag).toBe("section");
@@ -149,6 +152,9 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
   expect(run.status, run.stderr).toBe(0);
   const json = readFileSync(root + "/report.json", "utf8");
   const report = JSON.parse(json);
+  expect(report.versions.ossify).toBe(
+    JSON.parse(readFileSync("package.json", "utf8")).version,
+  );
   expect(report.counts).toEqual({
     created: 2,
     found: 2,
@@ -158,6 +164,18 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
   });
   expect(json).not.toContain("secret");
   expect(json).not.toContain(root);
+  expect(report.explanations).toBeUndefined();
+  const details = cli("analyze", "--explain", "--format", "json");
+  expect(details.status, details.stderr).toBe(0);
+  expect(details.stdout).not.toContain("secret");
+  expect(JSON.parse(details.stdout).explanations).toContainEqual(
+    expect.objectContaining({
+      origin: expect.objectContaining({ file: "Unused.vue" }),
+      ruleId: "unknown",
+      evidence: "fallback",
+      reason: expect.any(String),
+    }),
+  );
   expect(report.diagnostics[0]).toMatchObject({
     severity: "warning",
     code: "OSS002",

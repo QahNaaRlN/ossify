@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { build, preview } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
-import ossify, { measureLayout } from "../dist/vite-plugin/index.js";
+import ossify, {
+  layoutSignature,
+  measureLayout,
+} from "../dist/vite-plugin/index.js";
 
 const root = mkdtempSync(join(process.cwd(), "fixture-"));
 let server, browser;
@@ -34,12 +37,15 @@ try {
   );
   writeFileSync(
     join(root, "src/Waiting.vue"),
-    `<script setup>defineProps({count:Number})</script><template><section aria-live="polite"><div v-skeleton="true"><div>label</div></div></section></template>`,
+    `<script setup>import Badge from "./Badge.vue";defineProps({count:Number})</script><template><section aria-live="polite"><div v-skeleton="true"><Badge/></div></section></template>`,
   );
+  const child = join(root, "src/Badge.vue");
+  writeFileSync(child, "<template><div>label</div></template>");
   const path = join(root, "local.json");
   process.env.OSSIFY_PROFILE = path;
   const profile = {
     "src/Waiting.vue": {
+      signature: layoutSignature(root, ["src/Waiting.vue", "src/Badge.vue"]),
       defaults: { count: 3 },
       regions: { default: samples },
     },
@@ -120,6 +126,15 @@ try {
   await page.goto(server.resolvedUrls.local[0] + "?custom");
   assert.equal(await page.locator("[data-ossify-calibrated]").count(), 0);
   assert.equal(await page.locator("[data-ossify]").count(), 1);
+  writeFileSync(child, "<template><section>updated</section></template>");
+  const stale = await compile();
+  const output = stale.output
+    .filter((f) => f.type === "chunk")
+    .map((f) => f.code)
+    .join("");
+  assert.ok(output.includes("data-ossify"));
+  assert.ok(!output.includes("data-ossify-calibrated"));
+  writeFileSync(child, "<template><div>label</div></template>");
   samples[0].shapes[0][0] = "invalid";
   writeFileSync(path, JSON.stringify(profile));
   await assert.rejects(compile, /Invalid Ossify geometry profile/);

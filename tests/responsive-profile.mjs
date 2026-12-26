@@ -5,6 +5,7 @@ import { build, preview } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { chromium } from "playwright";
 import ossify, {
+  layoutSignature,
   measureLayout,
   measureFlow,
 } from "../dist/vite-plugin/index.js";
@@ -45,6 +46,7 @@ try {
   process.env.OSSIFY_PROFILE = path;
   const profile = {
     "src/Waiting.vue": {
+      signature: layoutSignature(root, ["src/Waiting.vue"]),
       flow: { default: flow },
       regions: { default: samples },
     },
