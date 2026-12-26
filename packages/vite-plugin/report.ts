@@ -1,3 +1,4 @@
+import { normalizePath } from "vite";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { version as vite } from "vite";
@@ -61,7 +62,7 @@ function diagnostic(
 }
 async function* walk(dir: string): AsyncGenerator<string> {
   for (const d of await readdir(dir, { withFileTypes: true })) {
-    const file = path.join(dir, d.name);
+    const file = normalizePath(path.join(dir, d.name));
     if (d.isDirectory() && !["node_modules", ".git", ".vite"].includes(d.name))
       yield* walk(file);
     else if (d.isFile() && file.endsWith(".vue")) yield file;

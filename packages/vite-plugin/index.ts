@@ -1,3 +1,4 @@
+import { normalizePath } from "vite";
 import path from "node:path";
 import { Graph, hash } from "./graph.js";
 import { inspect } from "./report.js";
@@ -144,7 +145,7 @@ export default function ossify(options: Options = {}): Plugin & {
         config.include ?? ["**/*.vue"],
         [
           ...(options.exclude ?? []),
-          path.resolve(root, c.build.outDir) + "/**",
+          normalizePath(path.resolve(root, c.build.outDir)) + "/**",
         ],
         { resolve: root },
       );
@@ -158,7 +159,7 @@ export default function ossify(options: Options = {}): Plugin & {
       )
         return "\0" + id;
       if (id.startsWith(source)) {
-        const file = path.resolve(root, id.slice(source.length));
+        const file = normalizePath(path.resolve(root, id.slice(source.length)));
         if (graph.inside(file) && file.endsWith(".vue")) return file;
       }
     },

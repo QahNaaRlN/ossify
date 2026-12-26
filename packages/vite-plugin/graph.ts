@@ -1,3 +1,4 @@
+import { normalizePath } from "vite";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -49,7 +50,7 @@ export class Graph {
       this.stats.pathHits++;
       return previous;
     }
-    const pending = realpath(file);
+    const pending = realpath(file).then(normalizePath);
     this.paths.set(file, pending);
     if (this.paths.size > 512)
       this.paths.delete(this.paths.keys().next().value!);
@@ -183,7 +184,7 @@ export class Graph {
       !file.endsWith("tsconfig.json")
     )
       return new Set<string>();
-    if (file === path.join(this.root, "tsconfig.json")) {
+    if (file === normalizePath(path.join(this.root, "tsconfig.json"))) {
       this.provider?.dispose();
       this.provider = undefined;
       this.attempted = false;

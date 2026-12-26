@@ -53,7 +53,16 @@ try {
   command(demo, "install", "--no-frozen-lockfile");
   command(demo, "exec", "vue-tsc", "--noEmit");
   command(demo, "exec", "vite", "build");
-  command(demo, "exec", "ossify", "check", "--fail-on", "warning");
+  command(
+    demo,
+    "exec",
+    "ossify",
+    "check",
+    "--fail-on",
+    "warning",
+    "--max-fallbacks",
+    "0",
+  );
   writeFileSync(
     join(demo, "dev.mjs"),
     `
