@@ -321,3 +321,4 @@ export default function ossify(options: Options = {}): Plugin & {
 }
 
 export { loadingIndicators, type IndicatorOptions } from "./indicators.js";
+export { skeletonTemplates, type SkeletonTemplate } from "./templates.js";

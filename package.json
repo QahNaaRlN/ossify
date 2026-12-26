@@ -33,7 +33,7 @@
     "dev": "vite playground",
     "demo": "vite build playground",
     "check": "vue-tsc --noEmit -p playground && vue-tsc --noEmit -p examples/smart",
-    "test": "pnpm build && pnpm check && vitest run && node tests/responsive.mjs && node tests/workspace.mjs && node tests/browser.mjs && node tests/ssr.mjs && node tests/smart.mjs",
+    "test": "pnpm build && pnpm check && vitest run && node tests/responsive.mjs && node tests/workspace.mjs && node tests/templates.mjs && node tests/browser.mjs && node tests/ssr.mjs && node tests/smart.mjs",
     "probe": "node tests/probe.mjs",
     "prepack": "pnpm build",
     "offline": "pnpm build && pnpm demo && node scripts/offline.mjs",

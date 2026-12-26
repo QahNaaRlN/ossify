@@ -230,7 +230,9 @@ export type SkeletonPlan = {
   dependencies: string[];
 };
 export const css = (motion: string) => `
-:where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
+.ossify-projection{display:contents}
+.ossify-projection :where(*){min-inline-size:0;max-inline-size:100%}
+@layer base { :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)} }
 .ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
 .ossify-line{height:.84em}
 .ossify-fluid,.ossify-measure{display:inline-grid;grid-template-columns:minmax(0,10.5em);max-width:100%;min-width:0}
