@@ -5,6 +5,7 @@ import {
   rmSync,
   readFileSync,
   renameSync,
+  symlinkSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
@@ -222,4 +223,16 @@ it("reuses unmarked build input only until the dependency changes", async () => 
   server.invalidate(file);
   put("Card.vue", "<template><section>Changed</section></template>");
   expect((await compile()).roots[0].tag).toBe("section");
+});
+
+it("resolves physical dependencies of an aliased root without following external links", async () => {
+  const { root, compile } = fixture();
+  const dir = mkdtempSync(process.cwd() + "/alias-");
+  dirs.push(dir);
+  const alias = dir + "/project";
+  symlinkSync(root, alias, "junction");
+  const graph = new Graph(alias, configure({}));
+  expect(graph.inside(root + "/Card.vue")).toBe(true);
+  expect(graph.inside(dir + "/Other.vue")).toBe(false);
+  expect((await compile(graph)).roots[0].tag).toBe("div");
 });

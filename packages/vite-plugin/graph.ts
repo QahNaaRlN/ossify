@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { normalizePath } from "vite";
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
@@ -70,12 +71,16 @@ export class Graph {
   }
   private attempted = false;
   private signature: string;
+  private readonly physicalRoot: string;
   constructor(
     readonly root: string,
     readonly config: Config,
     private readonly live = false,
     private readonly redirected = false,
   ) {
+    // A Windows temp directory can use an 8.3 alias. Vite resolves imports
+    // using long names, and realpath also expands symlinked project roots.
+    this.physicalRoot = normalizePath(realpathSync.native(root));
     this.signature = hash(
       JSON.stringify([
         1,
@@ -92,7 +97,12 @@ export class Graph {
   rel = (file: string) => {
     const known = this.relativePaths.get(file);
     if (known !== undefined) return known;
-    const rel = path.relative(this.root, file).split(path.sep).join("/");
+    let rel = path.relative(this.root, file).split(path.sep).join("/");
+    if (
+      this.physicalRoot !== this.root &&
+      (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel))
+    )
+      rel = path.relative(this.physicalRoot, file).split(path.sep).join("/");
     if (this.relativePaths.size >= 1024)
       this.relativePaths.delete(this.relativePaths.keys().next().value!);
     this.relativePaths.set(file, rel);
@@ -100,6 +110,7 @@ export class Graph {
   };
   inside = (file: string) =>
     !path.isAbsolute(this.rel(file)) &&
+    this.rel(file) !== ".." &&
     !this.rel(file).startsWith("../") &&
     !this.rel(file).split("/").includes("node_modules");
   id(file: string, n: El) {
@@ -267,7 +278,14 @@ export class Graph {
               if (!resolved?.endsWith(".vue") || !this.inside(resolved)) return;
               track(resolved);
               const target = await this.physical(resolved);
-              if (!this.inside(target)) return;
+              const physicalRelative = path.relative(this.physicalRoot, target);
+              if (
+                physicalRelative === ".." ||
+                physicalRelative.startsWith(".." + path.sep) ||
+                path.isAbsolute(physicalRelative) ||
+                !this.inside(target)
+              )
+                return;
               track(target);
               return this.get(target);
             },
@@ -279,7 +297,7 @@ export class Graph {
                     try {
                       if (!this.attempted) {
                         this.attempted = true;
-                        this.provider = createProvider(this.root);
+                        this.provider = createProvider(this.physicalRoot);
                         if (this.provider) this.stats.services++;
                       }
                       if (!this.provider) return;
