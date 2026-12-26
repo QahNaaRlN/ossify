@@ -1,0 +1,21 @@
+name: Attach verified v1.0.0 files
+on:
+  push:
+    branches: [release-assets/v1.0.0]
+permissions:
+  contents: write
+jobs:
+  upload:
+    if: github.repository == 'QahNaaRlN/ossify' && github.actor == 'QahNaaRlN'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sha256sum --check SHA256SUMS
+      - name: Upload to the matching draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view v1.0.0 --json isDraft,targetCommitish --jq 'select(.isDraft).targetCommitish')" = 231b3da35166fab9558d2d63a48baab501136246
+          gh release upload v1.0.0 *.html *.tgz *.zip SHA256SUMS
