@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { calibrate, type LayoutProfile } from "./calibrate.js";
+export type { LayoutProfile };
+export { measureLayout } from "./measure.js";
 import { normalizePath } from "vite";
 import path from "node:path";
 import { Graph, hash } from "./graph.js";
@@ -93,6 +97,8 @@ export default function ossify(options: Options = {}): Plugin & {
     root = "",
     filter: ReturnType<typeof createFilter>;
   let graph: Graph;
+  let profiles: Record<string, LayoutProfile> = {};
+  let profilePath: string | undefined;
   const changed = new Map<string, Set<string>>();
   const entries = new Map<string, { owner: string; index: number }>();
   const owned = new Map<string, Set<string>>();
@@ -129,6 +135,10 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     configResolved(c) {
       dev = c.command === "serve";
+      profilePath = process.env.OSSIFY_PROFILE;
+      profiles = profilePath
+        ? JSON.parse(readFileSync(profilePath, "utf8"))
+        : {};
       root = normalizePath(path.resolve(c.root, options.sourceRoot ?? "."));
       const redirected = c.resolve.alias.some(({ find }) =>
         typeof find === "string"
@@ -305,6 +315,17 @@ export default function ossify(options: Options = {}): Plugin & {
       });
       forget(file, current);
       const start = performance.now();
+      const profile = profiles[graph.rel(file)];
+      if (profile && f.boundaries.length) {
+        if (
+          f.boundaries.some((node) => expr(node, "skeleton")?.trim() !== "true")
+        )
+          throw Error(
+            "Geometry profiles require dedicated fallback components with v-skeleton=true",
+          );
+        if (profilePath) this.addWatchFile(profilePath);
+        calibrate(out, code, graph.rel(file), profile);
+      }
       const output = {
         code: out.toString(),
         map: out.generateMap({
