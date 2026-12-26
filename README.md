@@ -2,14 +2,14 @@
 
 Vite-плагин для Vue 3 с клиентским и серверным рендерингом. Из HTML-шаблона и локальных импортов в `<script setup>` (JS или TS) строит инертную версию интерфейса. Генерация происходит до plugin-vue. В исходниках приложения новые файлы не появляются.
 
-[Переход с ручных заглушек](docs/migration.md) · [Приёмка](docs/acceptance.md) · [Геометрия и бюджеты](docs/stage-5.md) · [Изменения](CHANGELOG.md) · [MIT](LICENSE)
+[npm](https://www.npmjs.com/package/vite-plugin-ossify) · [Переход с ручных заглушек](docs/migration.md) · [Приёмка](docs/acceptance.md) · [Геометрия и бюджеты](docs/stage-5.md) · [Изменения](CHANGELOG.md) · [MIT](LICENSE)
 
 ## Быстрый старт
 
 Для Vue 3.5 и Vite 7 установите плагин в devDependencies.
 
 ```sh
-npm install -D https://github.com/QahNaaRlN/ossify/releases/download/v1.0.0/vite-plugin-ossify-1.0.0.tgz
+npm install -D vite-plugin-ossify@1.0.0
 ```
 
 ```ts
