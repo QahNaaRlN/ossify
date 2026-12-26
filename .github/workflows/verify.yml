@@ -9,10 +9,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [24.22.3]
+        vite8: [false]
         include:
           - os: ubuntu-latest
             node: 22.18.0
             minimum: true
+          - os: ubuntu-latest
+            node: 24.22.3
+            vite8: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +26,10 @@ jobs:
       - uses: pnpm/action-setup@v4
       - if: matrix.minimum
         run: node scripts/minimum.mjs
+      - if: matrix.vite8
+        run: |
+          npm pkg set 'devDependencies.vite=^8.0.8'
+          cp tests/matrix/vite8.yaml pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - if: runner.os == 'Linux'
         run: |
@@ -37,7 +45,7 @@ jobs:
       - if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
-          name: geometry-${{ matrix.node }}
+          name: geometry-${{ matrix.node }}-${{ matrix.vite8 && 'vite8' || 'vite7' }}
           path: |
             docs/results/geometry.json
             docs/geometry.md

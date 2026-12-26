@@ -40,6 +40,7 @@ export class Graph {
   private inputs = new Map<string, string>();
   // Retain a bounded window of unmarked build inputs, without parsing them.
   rememberInput(file: string, code: string) {
+    file = normalizePath(file);
     if (this.live || this.sources.has(file) || code.length > 65536) return;
     this.inputs.set(file, code);
     if (this.inputs.size > 512)
@@ -137,6 +138,7 @@ export class Graph {
     });
   }
   fromCode(file: string, code: string) {
+    file = normalizePath(file);
     const previous = this.sources.get(file),
       digest = hash(code);
     if (previous?.hash === digest) {
@@ -149,6 +151,7 @@ export class Graph {
     return promise;
   }
   get(file: string): Promise<Source> {
+    file = normalizePath(file);
     const hit = this.sources.get(file);
     if (hit) {
       this.stats.hits++;
@@ -186,6 +189,7 @@ export class Graph {
     }
   }
   invalidate(file: string) {
+    file = normalizePath(file);
     this.inputs.delete(file);
     this.paths.clear();
     this.sources.delete(file);
@@ -232,6 +236,7 @@ export class Graph {
     resolve: Resolve,
     watch: (file: string) => void,
   ) {
+    file = normalizePath(file);
     for (;;) {
       if (!this.sources.get(file)?.hash) await this.get(file);
       const key = [
@@ -249,6 +254,7 @@ export class Graph {
         if (this.unloaded.has(key)) this.drop(key);
         const deps = new Set<string>();
         const track = (target: string) => {
+          target = normalizePath(target);
           if (this.jobs.get(key)?.deps !== deps) return;
           deps.add(target);
           if (!this.reverse.has(target)) this.reverse.set(target, new Set());

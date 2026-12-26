@@ -47,6 +47,7 @@ export async function plan(
   // A visit represents weight rendered copies under all surrounding loops.
   const deps = new Set([relative(owner.file)]);
   let remaining = c.maxNodes;
+  const fluid = new Set<Node>();
   const stack = new Set<string>();
   let visits = 0;
   let slots: Slots = new Map();
@@ -167,6 +168,24 @@ export async function plan(
           line.kind = "text";
           line.classes = ["ossify-fill", "ossify-line"];
           line.style.width = w;
+          // A percentage alone has no intrinsic width in an empty flex item.
+          if (
+            dynamic &&
+            widths.length === 1 &&
+            w.endsWith("%") &&
+            !(
+              parent &&
+              [
+                "skeleton-width",
+                "skeleton-height",
+                "skeleton-lines",
+                "width",
+              ].some((key) => attr(parent, key) != null)
+            )
+          ) {
+            line.classes.push("ossify-fluid");
+            fluid.add(line);
+          }
           line.evidence = dynamic ? "inferred" : "static";
           line.ruleId = typed
             ? "type-literal"
@@ -459,10 +478,56 @@ export async function plan(
     node.children = await children(f, n.children, weight, n);
     return [node];
   }
+  const roots = await element(owner, boundary, 1);
+  // Only adapt simple text fragments. Keep mixed layouts, explicit sizing,
+  // repetitions and typed estimates on their normal rendering path.
+  function textLeaf(node: Node): Node | undefined {
+    if (fluid.has(node)) return node;
+    if (
+      node.kind !== "container" ||
+      node.children.length !== 1 ||
+      !["div", "span", "p", "strong", "small", "em", "b", "i"].includes(
+        node.tag,
+      ) ||
+      Object.keys(node.style).length
+    )
+      return;
+    return textLeaf(node.children[0]);
+  }
+  if (roots.length > 1 && remaining >= 3 * roots.length + 1) {
+    const lines = roots.map(textLeaf);
+    if (lines.every((line): line is Node => !!line)) {
+      for (const [index, line] of lines.entries()) {
+        const bar = (width: string, extra: string[] = []): Node => ({
+          ...line,
+          classes: ["ossify-fill", "ossify-line", ...extra],
+          style: { width },
+          children: [],
+        });
+        const bars = [bar("100%")];
+        if (index === lines.length - 1)
+          bars.push(bar("85%", ["ossify-middle"]));
+        bars.push(bar(index === 0 ? "70%" : "55%", ["ossify-wrap"]));
+        const flow: Node = {
+          ...line,
+          kind: "container",
+          classes:
+            index === 0 ? ["ossify-flow", "ossify-heading"] : ["ossify-flow"],
+          style: {},
+          children: bars,
+        };
+        line.kind = "container";
+        line.classes = ["ossify-measure"];
+        line.ruleId = "responsive-text";
+        line.style = {};
+        line.children = [flow];
+      }
+    }
+  }
   return {
     id: ctx.id,
     schemaVersion: 1,
-    roots: await element(owner, boundary, 1),
+    roots,
     dependencies: [...deps].sort(),
   };
 }

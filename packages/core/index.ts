@@ -227,6 +227,19 @@ export const css = (motion: string) => `
 :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
 .ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
 .ossify-line{height:.84em}
+.ossify-fluid,.ossify-measure{display:inline-grid;grid-template-columns:minmax(0,10.5em);max-width:100%;min-width:0}
+.ossify-fluid{min-inline-size:min(100%,4em)}
+.ossify-measure{vertical-align:top}
+.ossify-flow{container:ossify-text / inline-size;min-width:0;display:grid;grid-auto-rows:1lh;align-items:center}
+.ossify-heading{row-gap:.25em}
+.ossify-middle,.ossify-wrap{display:none}
+@container ossify-text (width < 10em){.ossify-wrap{display:inline-block}}
+@container ossify-text (width < 7em){.ossify-middle{display:inline-block}}
+.ossify-reserve{container:ossify-region / inline-size;contain-intrinsic-inline-size:36em;min-inline-size:0;flex-grow:1}
+:where(.ossify-reserve)>:last-child{--ossify-rows:3;--ossify-gaps:1;min-block-size:calc(var(--ossify-rows)*var(--ossify-row-size,1.25em) + var(--ossify-gaps)*var(--ossify-row-gap,.25em))}
+@container ossify-region (width < 16em){:where(.ossify-reserve)>:last-child{--ossify-rows:5}}
+@container ossify-region (width < 12em){:where(.ossify-reserve)>:last-child{--ossify-rows:7;--ossify-gaps:2}}
+@container ossify-region (width < 8em){:where(.ossify-reserve)>:last-child{--ossify-rows:9}}
 @media (prefers-reduced-motion:no-preference){
 ${motion === "none" ? "" : motion === "pulse" ? ".ossify-fill{animation:ossify-pulse var(--ossify-duration,1.6s) ease-in-out infinite}@keyframes ossify-pulse{50%{opacity:.52}}" : ".ossify-fill{background-image:linear-gradient(100deg,transparent 30%,var(--ossify-highlight,#ffffff88),transparent 70%);background-size:200% 100%;animation:ossify-shimmer var(--ossify-duration,1.6s) linear infinite}@keyframes ossify-shimmer{from{background-position:200% 0}to{background-position:0 0}}"}
 }`;
