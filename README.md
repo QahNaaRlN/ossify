@@ -1,8 +1,36 @@
 # Ossify · 1.1.0
 
+> В этой ветке sourceRoot, резервирование высоты и loadingIndicators доступны через локальную сборку. В npm-версии 1.1.0 их ещё нет.
+
 Vite-плагин для Vue 3 с клиентским и серверным рендерингом. Из HTML-шаблона и локальных импортов в `<script setup>` (JS или TS) строит инертную версию интерфейса. Генерация происходит до plugin-vue. В исходниках приложения новые файлы не появляются.
 
 [npm](https://www.npmjs.com/package/vite-plugin-ossify) · [Переход с ручных заглушек](docs/migration.md) · [Приёмка](docs/acceptance.md) · [Геометрия и бюджеты](docs/stage-5.md) · [Изменения](CHANGELOG.md) · [MIT](LICENSE)
+
+## Постепенное подключение существующих индикаторов
+
+`loadingIndicators` работает независимо от генерации `v-skeleton`. Он сохраняет разметку, количество строк, условия и обработчики приложения. Подключайте его один раз перед Vue в конфигурации Vite.
+
+```ts
+import { loadingIndicators } from "vite-plugin-ossify";
+
+const indicators = loadingIndicators({
+  entry: "src/main.ts",
+  pulse: ["loading-placeholder"],
+  spin: ["loading-spinner"],
+  placeholders: ["src/**/StaticPlaceholder.vue"],
+  statuses: {
+    include: ["src/**/*.vue"],
+    match: (source) => source === "Loading…",
+  },
+});
+```
+
+Добавьте `indicators` в массив `plugins`. Сначала включите только `pulse` и `placeholders`, затем добавьте `spin` и `statuses`. Пути разрешаются от корня Vite. Входной модуль должен загружаться приложением. В него добавляется импорт общей таблицы стилей.
+
+- Действие имён классов распространяется на всю страницу, включая динамически назначенные классы. Выбирайте только специализированные классы индикаторов. Анимация переопределяется с `!important`, при уменьшенном движении отключается. Поворот использует независимое свойство `rotate`. Переменные `--ossify-duration` и `--ossify-spin-duration` задают длительность.
+- `placeholders` включает пульсацию корневых HTML-элементов указанных шаблонов. Выбирайте только инертные компоненты без действий.
+- `statuses.match` получает исходный текст или интерполяцию и путь Vue-файла. Обрабатываются текстовые `div`, `span`, `p` и `section`. Для совпадения ставится `data-ossify-status`, а при отсутствии явной роли, live-области и кнопки в текущей ветке шаблона добавляется `role="status"`. Проверка не видит родителя за пределами SFC. Не включайте в правило смешанные ветки с ошибками и результатами.
+- Адаптация не заменяет ручную разметку генератором. Для вывода скелетона из настоящего шаблона используйте `v-skeleton`.
 
 ## Монорепозиторий
 
@@ -18,11 +46,11 @@ npm install -D vite-plugin-ossify@1.1.0
 
 ```ts
 // vite.config.ts
-import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import ossify from 'vite-plugin-ossify'
+import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+import ossify from "vite-plugin-ossify";
 
-export default defineConfig({ plugins: [ossify(), vue()] })
+export default defineConfig({ plugins: [ossify(), vue()] });
 ```
 
 ```vue
@@ -46,14 +74,14 @@ pnpm dev
 В проекте с настроенным VueQueryPlugin включите режим в vite.config.ts.
 
 ```ts
-import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import ossify from 'vite-plugin-ossify'
-import { vueQueryAdapter } from 'vite-plugin-ossify/vue-query'
+import { defineConfig } from "vite";
+import vue from "@vitejs/plugin-vue";
+import ossify from "vite-plugin-ossify";
+import { vueQueryAdapter } from "vite-plugin-ossify/vue-query";
 
 export default defineConfig({
-  plugins: [ossify({ mode: 'smart', adapters: [vueQueryAdapter()] }), vue()]
-})
+  plugins: [ossify({ mode: "smart", adapters: [vueQueryAdapter()] }), vue()],
+});
 ```
 
 Пример без ручной директивы есть в [App.vue](examples/smart/App.vue). После `pnpm build` запустите `pnpm run dev:smart`. Команда `pnpm run demo:smart` создаёт автономный файл `examples/smart/dist/Ossify-Smart.html`. Нажмите «Успех», заполните заметку, нажмите «Обновить», затем «Ошибка». Счётчик запросов должен показать 2, счётчик монтажей Team — 1. В меню «При открытии» доступны также кеш, отсутствие сети и выключенный запрос. Смена сценария сбрасывает состояние.
@@ -70,17 +98,17 @@ export default defineConfig({
 
 Исходный эксперимент с ручным Promise и счётчиком setup доступен по адресу `/?classic` при запуске dev-сервера.
 
-| Команда | Проверка |
-| --- | --- |
-| `pnpm probe` | Опыт этапа 0 с двумя вариантами генерации, CSS, SSR и HMR |
-| `pnpm test` | TypeScript, vue-tsc, Vitest, Playwright, SSR, гидратация и HMR |
-| `pnpm run test:ssr` | Изолированная проверка слотов, SSR и изменения типов |
-| `pnpm demo` | Клиентская сборка playground после pnpm build |
-| `pnpm pack` | Создание локального npm-архива |
-| `bash tests/install.sh` | Установка архива в новый временный каталог, типы, сборка, CLI и dev-трансформация |
+| Команда                  | Проверка                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `pnpm probe`             | Опыт этапа 0 с двумя вариантами генерации, CSS, SSR и HMR                             |
+| `pnpm test`              | TypeScript, vue-tsc, Vitest, Playwright, SSR, гидратация и HMR                        |
+| `pnpm run test:ssr`      | Изолированная проверка слотов, SSR и изменения типов                                  |
+| `pnpm demo`              | Клиентская сборка playground после pnpm build                                         |
+| `pnpm pack`              | Создание локального npm-архива                                                        |
+| `bash tests/install.sh`  | Установка архива в новый временный каталог, типы, сборка, CLI и dev-трансформация     |
 | `pnpm run test:geometry` | Геометрия, CLS, размер общих ресурсов, вызовы DOM и исключение неиспользуемой границы |
-| `pnpm run bench` | 195 сборок с прогревами и 750 измеряемых правок |
-| `pnpm run release:check` | Полный цикл до пробной публикации без загрузки пакета в реестр |
+| `pnpm run bench`         | 195 сборок с прогревами и 750 измеряемых правок                                       |
+| `pnpm run release:check` | Полный цикл до пробной публикации без загрузки пакета в реестр                        |
 
 ## Подключение в приложении
 
@@ -109,6 +137,7 @@ export default defineConfig({
 - `motion` принимает pulse (по умолчанию), shimmer или none. CSS-переменные --ossify-base, --ossify-highlight, --ossify-duration и --ossify-radius задают тему. При reduced motion анимация отсутствует.
 - `components: { Chart: { shape: 'rect', height: '240px' } }` задаёт правила по локальному имени PascalCase. Возможны text, rect, circle и ignore. Неизвестный компонент заменяется блоком. Можно включить `unknownComponent: 'error'`.
 - `excludeClasses: ['hero-photo']` убирает классы только из скелетона. Общие стили, шрифты и фоновые изображения из CSS приложения могут загружать ресурсы. Проверьте проект во вкладке Network.
+
 #### Резерв высоты для текста
 
 Если при замене скелетона длинным текстом важно сохранить высоту карточки, добавьте класс `ossify-reserve` постоянной колонке. Её последний дочерний элемент должен быть блоком со скелетоном или готовым текстом. Обе ветки должны иметь один корневой элемент. Заголовок колонки можно оставить перед ними.
@@ -153,7 +182,7 @@ Ossify подставляет содержимое в соответствующ
 ## Анализ типов
 
 ```ts
-ossify({ typeAnalysis: 'on-demand' })
+ossify({ typeAnalysis: "on-demand" });
 ```
 
 По умолчанию анализ выключен. Для включения установите TypeScript в приложении. При первом подходящем обращении в TS-компоненте создаётся один языковой сервис. Строковые и числовые литералы дают оценку ширины по максимальной длине, фиксированный кортеж задаёт число элементов. Например, для `'May' | 'Summer'` оценка равна 6ch, а для `readonly [string, string]` получается два повтора. Сами значения в план не записываются.

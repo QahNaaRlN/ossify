@@ -319,3 +319,5 @@ export default function ossify(options: Options = {}): Plugin & {
   };
   return plugin;
 }
+
+export { loadingIndicators, type IndicatorOptions } from "./indicators.js";
