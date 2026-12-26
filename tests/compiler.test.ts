@@ -188,3 +188,37 @@ it("A17 strict CLI returns positions and failure codes", () => {
     rmSync(cwd, { recursive: true });
   }
 }, 20000);
+
+describe("automatic layout without a profile", () => {
+  it("keeps a neutral placeholder when guards remove all detail", async () => {
+    for (const html of [
+      '<p v-if="allowed" class="secret">{{ name }}</p>',
+      '<section><p v-if="allowed" class="secret">{{ name }}</p></section>',
+    ]) {
+      const { warnings, code } = await compile(sfc(html));
+      expect(warnings.join()).toContain("OSS004");
+      expect(code).not.toMatch(/secret|allowed/);
+      expect(code).toContain("ossify-fill");
+    }
+  });
+  it("preserves unconditional layout literals in class arrays", async () => {
+    const { code } = await compile(
+      sfc(
+        `<div :class="['flex flex-wrap gap-2', extra, admin && 'private']"><button>Label</button></div>`,
+      ),
+    );
+    expect(code).toContain("flex flex-wrap gap-2");
+    expect(code).not.toMatch(/extra|private/);
+  });
+  it("bounds the product of inferred repeat estimates", async () => {
+    const { tree } = await compile(
+      sfc(
+        '<div v-for="group in groups"><button v-for="item in group.items">Item</button></div>',
+      ),
+    );
+    const outer = tree.roots[0];
+    const inner = outer.children[0].children[0];
+    expect(outer.count).toBe(3);
+    expect(outer.count! * inner.count!).toBeLessThanOrEqual(3);
+  });
+});

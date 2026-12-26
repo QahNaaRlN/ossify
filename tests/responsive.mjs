@@ -28,7 +28,7 @@ try {
     `<script setup>
   import {ref} from "vue"
   import Details from "./Details.vue"
-  const loading=ref(true)
+  const loading=ref(true), items=["One","Two","Three"]
   </script>
   <template>
     <div class="row pair" v-skeleton="loading"><span>{{ label }}</span><span>{{ amount }}</span></div>
@@ -43,12 +43,22 @@ try {
         <span>Line 1<br />Line 2<br />Line 3<br />Line 4<br />Line 5<br />Line 6</span>
       </div>
     </div></div>
+    <div class="frame"><div class="chips" v-skeleton="loading">
+      <button v-for="item in items" class="chip">{{ item }}</button>
+    </div></div>
+    <div class="frame"><div class="wide" v-skeleton="loading">
+      <div class="row"><button class="fixed" v-for="item in items">{{ item }}</button></div>
+    </div></div>
     <button @click="loading=false">Ready</button>
   </template>
   <style>
   .row{display:flex}.column{display:flex;flex-direction:column;gap:4px;line-height:20px}
   .pair{justify-content:space-between}.pair>span:first-child{min-width:0}.pair>span:last-child,.sibling{flex-shrink:0}
   .sibling{width:64px}
+  .frame{width:335px}
+  .wide{width:100%}.fixed{width:140px;flex-shrink:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{box-sizing:border-box;font:14px/20px sans-serif;padding:6px 12px;border:1px solid}
   </style>`,
   );
   const config = {
@@ -68,6 +78,17 @@ try {
   });
   const page = await browser.newPage();
   await page.goto(server.resolvedUrls.local[0]);
+  assert.equal(
+    await page
+      .locator(".frame")
+      .last()
+      .evaluate((el) => el.scrollWidth),
+    335,
+  );
+  assert.equal(
+    await page.locator(".chips").evaluate((el) => el.offsetHeight),
+    34,
+  );
   const sizes = await page
     .locator(".pair .ossify-line")
     .evaluateAll((nodes) => nodes.map((n) => n.offsetWidth));

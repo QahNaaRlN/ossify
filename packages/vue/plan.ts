@@ -50,6 +50,8 @@ export async function plan(
   const fluid = new Set<Node>();
   const stack = new Set<string>();
   let visits = 0;
+  let estimatedDepth = 0;
+  let skippedCondition = false;
   let slots: Slots = new Map();
   const query = owner.inferred.get(boundary);
   async function facts(f: Source, path: string, parent?: El) {
@@ -113,6 +115,7 @@ export async function plan(
         takeAlternative = condition === "false";
         if (takeAlternative) continue;
         if (alternative && condition && condition !== "true") {
+          skippedCondition = true;
           report(
             f,
             n.loc,
@@ -221,6 +224,7 @@ export async function plan(
       for (const condition of [expr(n, "if"), expr(n, "show")]) {
         if (condition === "false") return [];
         if (condition && condition !== "true") {
+          skippedCondition = true;
           warn(
             "OSS004",
             "Condition skipped. Move access guards outside the boundary.",
@@ -230,7 +234,30 @@ export async function plan(
       }
     }
     const node = base(f, n.loc, tag);
-    node.classes = (a("class") ?? "")
+    // Only unconditional string literals contribute layout. Never evaluate bindings.
+    const classes = [a("class") ?? ""];
+    for (const prop of n.props) {
+      if (
+        prop.type !== 7 ||
+        prop.name !== "bind" ||
+        prop.arg?.loc.source !== "class" ||
+        !prop.exp
+      )
+        continue;
+      try {
+        const value = parseExpression(prop.exp.loc.source);
+        for (const part of value.type === "ArrayExpression"
+          ? value.elements
+          : [value]) {
+          if (part?.type === "StringLiteral" && !/url\s*\(/i.test(part.value))
+            classes.push(part.value);
+        }
+      } catch {
+        // Unsupported expressions retain the OSS006 diagnostic below.
+      }
+    }
+    node.classes = classes
+      .join(" ")
       .split(/\s+/)
       .filter((x) => x && !c.excludeClasses?.includes(x));
     for (const prop of ["width", "height"]) {
@@ -288,6 +315,7 @@ export async function plan(
     const loop = expr(n, "for");
     if (loop && !expanded) {
       let count = Number(a("skeleton-count")) || 0;
+      let estimated = false;
       let typedCount = false;
       let adapterCount = false;
       if (!count) {
@@ -330,11 +358,21 @@ export async function plan(
                   )?.tupleLength
                 : undefined;
             typedCount = tuple !== undefined;
+            estimated = page === undefined && tuple === undefined;
             count = page ?? tuple ?? c.repeat.fallback;
           }
         } catch {
+          estimated = true;
           count = c.repeat.fallback;
         }
+      }
+      // Share a single fallback budget down a chain of unknown lists.
+      if (estimated && estimatedDepth && count > 1) {
+        count = 1;
+        warn(
+          "OSS005",
+          "Nested estimate limited to one item. Set skeleton-count for known lengths.",
+        );
       }
       if (!count) return [];
       if (count > c.repeat.max) {
@@ -359,7 +397,9 @@ export async function plan(
           : a("skeleton-count")
             ? "repeat-explicit"
             : "repeat-estimate";
+      if (estimated) estimatedDepth++;
       node.children = await element(f, n, weight * count, true);
+      if (estimated) estimatedDepth--;
       if (!node.children.length) return [];
       return [node];
     }
@@ -390,6 +430,16 @@ export async function plan(
       )
         warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
       const result = block(shape ?? "inert");
+      if (
+        !shape &&
+        tag === "button" &&
+        n.children.some(
+          (child) =>
+            child.type === 5 || (child.type === 2 && child.content.trim()),
+        )
+      ) {
+        node.classes.push("ossify-button");
+      }
       if (rule) {
         node.evidence = rule.project ? "explicit" : "adapter";
         node.ruleId = rule.project ? "component-rule" : "adapter-component";
@@ -479,6 +529,24 @@ export async function plan(
     return [node];
   }
   const roots = await element(owner, boundary, 1);
+  // A guard may remove every visible descendant. Keep the guard opaque:
+  // reuse only the public outer box, never information from a skipped branch.
+  function hasDetail(node: Node): boolean {
+    return (
+      node.kind === "shape" ||
+      node.kind === "text" ||
+      node.children.some(hasDetail)
+    );
+  }
+  if (skippedCondition && !roots.some(hasDetail)) {
+    if (!roots.length) roots.push(base(owner, boundary.loc, "span"));
+    const box = roots[0];
+    if (box.kind === "container") {
+      box.classes.unshift("ossify-fill", "ossify-conditional");
+      box.ruleId = "conditional-fallback";
+      box.evidence = "fallback";
+    }
+  }
   // Only adapt simple text fragments. Keep mixed layouts, explicit sizing,
   // repetitions and typed estimates on their normal rendering path.
   function textLeaf(node: Node): Node | undefined {
