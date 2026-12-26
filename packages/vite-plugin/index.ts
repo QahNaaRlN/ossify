@@ -137,6 +137,54 @@ export default function ossify(options: Options = {}): Plugin & {
     if (current.size) owned.set(file, current);
     else owned.delete(file);
   }
+  type LoadContext = ThisParameterType<
+    Exclude<NonNullable<Plugin["load"]>, { handler: unknown }>
+  >;
+  async function compileBoundary(
+    context: Pick<
+      LoadContext,
+      "resolve" | "addWatchFile" | "warn" | "environment"
+    >,
+    owner: string,
+    index: number,
+    key: string,
+    ssr: boolean,
+    binding?: string,
+  ) {
+    const result = await graph.compile(
+      owner,
+      index,
+      key,
+      ssr,
+      (spec, file) => {
+        const resolve = async () => {
+          const dep = await context.resolve(spec, file, { skipSelf: true });
+          return dep?.external ? undefined : dep?.id;
+        };
+        if (!shareImports || !context.environment) return resolve();
+        let map = imports.get(context.environment);
+        if (!map) imports.set(context.environment, (map = new Map()));
+        const key = (ssr ? "s" : "c") + file + "\0" + spec;
+        const hit = map.get(key);
+        if (hit) return hit;
+        if (map.size >= 1024) map.delete(map.keys().next().value!);
+        const pending = resolve();
+        map.set(key, pending);
+        return pending;
+      },
+      (file) => context.addWatchFile(file),
+    );
+    result.warnings.forEach((w) => context.warn(w));
+    const start = performance.now();
+    const js = generate(
+      result.tree,
+      dev && !ssr,
+      dev ? undefined : intern,
+      binding,
+    );
+    graph.timings.generate += performance.now() - start;
+    return js;
+  }
   const plugin: Plugin & {
     api: {
       timings: Graph["timings"];
@@ -228,38 +276,13 @@ export default function ossify(options: Options = {}): Plugin & {
         if (id === "\0" + style) return css(config.motion);
         const entry = entries.get(id);
         if (!entry) return;
-        const result = await graph.compile(
+        return compileBoundary(
+          this,
           entry.owner,
           entry.index,
           id.slice(prefix.length + 1),
           !!opts?.ssr,
-          (spec, file) => {
-            const resolve = async () => {
-              const dep = await this.resolve(spec, file, { skipSelf: true });
-              return dep?.external ? undefined : dep?.id;
-            };
-            if (!shareImports || !this.environment) return resolve();
-            let map = imports.get(this.environment);
-            if (!map) imports.set(this.environment, (map = new Map()));
-            const key = (opts?.ssr ? "s" : "c") + file + "\0" + spec;
-            const hit = map.get(key);
-            if (hit) return hit;
-            if (map.size >= 1024) map.delete(map.keys().next().value!);
-            const pending = resolve();
-            map.set(key, pending);
-            return pending;
-          },
-          (file) => this.addWatchFile(file),
         );
-        result.warnings.forEach((w) => this.warn(w));
-        const start = performance.now();
-        const js = generate(
-          result.tree,
-          dev && !opts?.ssr,
-          dev ? undefined : intern,
-        );
-        graph.timings.generate += performance.now() - start;
-        return js;
       },
     },
     closeBundle() {
@@ -354,7 +377,7 @@ export default function ossify(options: Options = {}): Plugin & {
         for (const loc of f.hints) out.remove(loc.start.offset, loc.end.offset);
 
         const names = new Set<string>();
-        f.boundaries.forEach((n, index) => {
+        for (const [index, n] of f.boundaries.entries()) {
           validate(f, n);
           const mark = directive(n, "skeleton");
           const auto = f.inferred.get(n);
@@ -364,14 +387,29 @@ export default function ossify(options: Options = {}): Plugin & {
           let name = "OssifySkeleton" + index;
           while (code.includes(name) || names.has(name)) name += "X";
           names.add(name);
-          current.add("\0" + id);
-          const entry = entries.get("\0" + id);
-          if (!entry) entries.set("\0" + id, { owner: file, index });
-          else entry.index = index;
-          out.appendLeft(
-            f.setup!.loc.start.offset,
-            "\nimport " + name + " from " + JSON.stringify(id) + ";\n",
-          );
+          // Production can import the shared view directly. Scoped owners
+          // need a separate module to avoid self-imports. Keep HMR on its
+          // independently invalidatable boundary module.
+          if (shareImports && this.environment && !f.scoped) {
+            const direct = await compileBoundary(
+              this,
+              file,
+              index,
+              id.slice(prefix.length),
+              !!opts?.ssr,
+              name,
+            );
+            out.appendLeft(f.setup!.loc.start.offset, "\n" + direct + "\n");
+          } else {
+            current.add("\0" + id);
+            const entry = entries.get("\0" + id);
+            if (!entry) entries.set("\0" + id, { owner: file, index });
+            else entry.index = index;
+            out.appendLeft(
+              f.setup!.loc.start.offset,
+              "\nimport " + name + " from " + JSON.stringify(id) + ";\n",
+            );
+          }
           const test = (auto?.condition ?? expr(n, "skeleton")!)
             .replaceAll("&", "&amp;")
             .replaceAll('"', "&quot;");
@@ -391,7 +429,7 @@ export default function ossify(options: Options = {}): Plugin & {
               cond.loc.start.offset + 4,
               "v-else-if",
             );
-        });
+        }
         forget(file, current);
         const start = performance.now();
         const profile = profiles[graph.rel(file)];

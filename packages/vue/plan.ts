@@ -810,6 +810,7 @@ export function generate(
   plan: SkeletonPlan,
   dev = false,
   intern?: (code: string) => string,
+  binding?: string,
 ) {
   const ids = new Map<string, string>();
   // Scope attributes are identical for all nodes belonging to one SFC.
@@ -859,7 +860,11 @@ export function generate(
   // evaluated at draw time, including in cyclic component graphs.
   if (intern) {
     const params = [...ids.values()].join(",");
-    const scopes = [...ids.values()].map((id) => id + ".__scopeId").join(",");
+    const prefix = binding ?? "";
+    const draw = prefix + "Draw";
+    const scopes = [...ids.values()]
+      .map((id) => prefix + id + ".__scopeId")
+      .join(",");
     const template = intern(
       [
         "import {h,Fragment} from 'vue'",
@@ -867,14 +872,25 @@ export function generate(
         "export default (" + params + ")=>" + body,
       ].join("\n"),
     );
+    const declaration = binding ? "const " + binding + "=" : "export default ";
     return [
-      "import draw from " + q(template),
-      "import 'virtual:ossify.css'",
+      "import " + draw + " from " + q(template) + ";",
+      "import 'virtual:ossify.css';",
       ...[...ids].map(
         ([file, id]) =>
-          "import " + id + " from " + q("virtual:ossify-source/" + file),
+          "import " +
+          prefix +
+          id +
+          " from " +
+          q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
+          ";",
       ),
-      "export default {inheritAttrs:false,render:()=>draw(" + scopes + ")}",
+      declaration +
+        "{inheritAttrs:false,render:()=>" +
+        draw +
+        "(" +
+        scopes +
+        ")};",
     ].join("\n");
   }
   return [
