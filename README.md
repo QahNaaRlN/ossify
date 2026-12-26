@@ -9,7 +9,7 @@ Vite-плагин для Vue 3 с клиентским и серверным р�
 Для Vue 3.5 и Vite 7 установите плагин в devDependencies.
 
 ```sh
-npm install -D vite-plugin-ossify@1.0.0
+npm install -D https://github.com/QahNaaRlN/ossify/releases/download/v1.0.0/vite-plugin-ossify-1.0.0.tgz
 ```
 
 ```ts
