@@ -17,7 +17,9 @@ export { layoutSignature } from "./calibrate.js";
 import { layoutSignature, calibrate, type LayoutProfile } from "./calibrate.js";
 export type { LayoutProfile };
 export { measureLayout } from "./measure.js";
-import { normalizePath } from "vite";
+import { normalizePath, version as viteVersion } from "vite";
+import { version as vueVersion } from "vue/compiler-sfc";
+import { checkVersions, localTypeVersion } from "./compatibility.js";
 import path from "node:path";
 import { Graph, hash } from "./graph.js";
 import { inspect } from "./report.js";
@@ -103,6 +105,10 @@ export default function ossify(options: Options = {}): Plugin & {
   };
 } {
   const config = configure(options);
+  // Only share exact importer/specifier pairs within one production environment.
+  // Watch mode must re-run the resolver when aliases or files change.
+  let shareImports = false;
+  let imports = new WeakMap<object, Map<string, Promise<string | undefined>>>();
   const views = new Map<string, string>();
   function intern(code: string) {
     const id = "virtual:ossify-view/" + hash(code);
@@ -160,10 +166,19 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     configResolved(c) {
       dev = c.command === "serve";
+      shareImports = !dev && !c.build.watch;
+      imports = new WeakMap();
       profilePath = process.env.OSSIFY_PROFILE;
       if (profilePath) profilePath = normalizePath(path.resolve(profilePath));
       refreshProfiles();
       root = normalizePath(path.resolve(c.root, options.sourceRoot ?? "."));
+      checkVersions(
+        viteVersion,
+        vueVersion,
+        config.typeAnalysis === "on-demand"
+          ? localTypeVersion(root)
+          : undefined,
+      );
       const redirected = c.resolve.alias.some(({ find }) =>
         typeof find === "string"
           ? "@tanstack/vue-query" === find ||
@@ -218,9 +233,21 @@ export default function ossify(options: Options = {}): Plugin & {
           entry.index,
           id.slice(prefix.length + 1),
           !!opts?.ssr,
-          async (spec, file) => {
-            const dep = await this.resolve(spec, file, { skipSelf: true });
-            return dep?.external ? undefined : dep?.id;
+          (spec, file) => {
+            const resolve = async () => {
+              const dep = await this.resolve(spec, file, { skipSelf: true });
+              return dep?.external ? undefined : dep?.id;
+            };
+            if (!shareImports || !this.environment) return resolve();
+            let map = imports.get(this.environment);
+            if (!map) imports.set(this.environment, (map = new Map()));
+            const key = (opts?.ssr ? "s" : "c") + file + "\0" + spec;
+            const hit = map.get(key);
+            if (hit) return hit;
+            if (map.size >= 1024) map.delete(map.keys().next().value!);
+            const pending = resolve();
+            map.set(key, pending);
+            return pending;
           },
           (file) => this.addWatchFile(file),
         );
@@ -236,6 +263,7 @@ export default function ossify(options: Options = {}): Plugin & {
       },
     },
     closeBundle() {
+      imports.delete(this.environment);
       if (dev) {
         graph?.dispose();
         entries.clear();

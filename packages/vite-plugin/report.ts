@@ -215,8 +215,14 @@ export async function inspect(
 export type Report = Awaited<ReturnType<typeof inspect>>;
 
 const reasons: Record<string, string> = {
-  "field-or-default":
-    "Estimate text width from the field name or the default for this element.",
+  "field-width": "Use the normalized field width from the size table.",
+  "default-text": "Use 60% for text of unknown width.",
+  "default-heading": "Use 70% for a heading of unknown width.",
+  "explicit-lines":
+    "Use the requested line count and shorten the final line of multiline text.",
+  "multiline-field":
+    "Use three lines for a long text field and shorten the final line.",
+  "repeat-literal": "Use the static array length, subject to expansion limits.",
   length: "Use the length of the static text in character units.",
   "type-literal": "Use the width of the inferred literal type.",
   "responsive-text":
@@ -225,7 +231,7 @@ const reasons: Record<string, string> = {
   "type-tuple": "Use the inferred tuple length.",
   "repeat-explicit": "Use the explicit repeat count.",
   "repeat-estimate":
-    "Use a literal collection size or the bounded fallback count.",
+    "Use the configured fallback count within the remaining repeat budget.",
   "component-rule": "Use the configured component shape and dimensions.",
   "adapter-component": "Use the matching UI adapter rule.",
   "replaced-selector":

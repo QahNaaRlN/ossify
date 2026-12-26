@@ -159,3 +159,37 @@ it("marks layout inferred after replacing an element with a tag selector", async
   expect(warnings.join()).toContain("OSS006");
   expect(root.children[0].evidence).toBe("inferred");
 });
+
+import * as compatibility from "../packages/vite-plugin/compatibility.js";
+it.each([
+  ["6.9.9", "3.5.13", undefined],
+  ["9.0.0", "3.5.13", undefined],
+  ["7.0.0", "3.4.99", undefined],
+  ["8.0.1", "3.5.11", "5.8.2"],
+  ["8.2.0", "3.5.11", "6.0.0"],
+  ["8.0.0-beta.3", "3.5.13", undefined],
+])(
+  "rejects incompatible versions with OSS008 (%s, %s, %s)",
+  (vite, vue, ts) => {
+    expect(() => compatibility.checkVersions(vite, vue, ts)).toThrow(/OSS008/);
+  },
+);
+it("accepts supported tools without requiring TypeScript", () => {
+  compatibility.checkVersions("7.0.0", "3.5.0", "5.8.3");
+  compatibility.checkVersions("8.2.1", "3.6.1");
+});
+
+it("distinguishes known fields, defaults, headings and static repeats", async () => {
+  const { root } = await render(
+    '<p>{{price}}</p><p>{{other}}</p><h2>{{other}}</h2><i v-for="i in [1,2]">{{i}}</i>',
+  );
+  expect(root.children.slice(0, 3).map((n) => n.children[0].ruleId)).toEqual([
+    "field-width",
+    "default-text",
+    "default-heading",
+  ]);
+  expect(root.children[3]).toMatchObject({
+    evidence: "static",
+    ruleId: "repeat-literal",
+  });
+});

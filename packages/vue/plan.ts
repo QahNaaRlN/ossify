@@ -5,7 +5,7 @@ import type { FieldFacts } from "./types.js";
 import { parseExpression } from "@babel/parser";
 import type { RootNode, SourceLocation } from "@vue/compiler-dom";
 import {
-  estimate,
+  estimateText,
   size,
   type Node,
   type Config,
@@ -270,21 +270,21 @@ export async function plan(
         }
         i--;
         if (!dynamic && !length) continue;
+        const lines = parent
+          ? Number(attr(parent, "skeleton-lines")) || undefined
+          : undefined;
         const typed =
-          dynamic && !length && !(parent && attr(parent, "skeleton-width"))
+          dynamic &&
+          !length &&
+          !lines &&
+          !(parent && attr(parent, "skeleton-width"))
             ? (await facts(f, access, parent))?.literalWidth
             : undefined;
-        const widths = estimate(
+        const { widths, ruleId } = estimateText(
           field,
           !!parent && /^h[1-6]$/.test(parent.tag),
-          parent
-            ? Number(attr(parent, "skeleton-lines")) || undefined
-            : undefined,
-          typed
-            ? typed + "ch"
-            : !dynamic && !Number(parent && attr(parent, "skeleton-lines"))
-              ? length + "ch"
-              : undefined,
+          lines,
+          typed ? typed + "ch" : !dynamic && !lines ? length + "ch" : undefined,
         );
         for (const [j, w] of widths.entries()) {
           if (remaining < weight * (j ? 2 : 1)) {
@@ -317,12 +317,8 @@ export async function plan(
             line.classes.push("ossify-fluid");
             fluid.add(line);
           }
-          line.evidence = dynamic ? "inferred" : "static";
-          line.ruleId = typed
-            ? "type-literal"
-            : dynamic
-              ? "field-or-default"
-              : "length";
+          line.evidence = lines ? "explicit" : dynamic ? "inferred" : "static";
+          line.ruleId = typed ? "type-literal" : ruleId;
           result.push(line);
           remaining -= weight;
         }
@@ -454,6 +450,7 @@ export async function plan(
       let estimated = false;
       let typedCount = false;
       let adapterCount = false;
+      let literalCount = false;
       if (!count) {
         try {
           const source = parseExpression(
@@ -465,9 +462,10 @@ export async function plan(
           if (
             source.type === "ArrayExpression" &&
             !source.elements.some((x) => x?.type === "SpreadElement")
-          )
+          ) {
+            literalCount = true;
             count = source.elements.length;
-          else {
+          } else {
             const path = loop
               .split(/\s+(?:of|in)\s+/)
               .slice(1)
@@ -521,18 +519,22 @@ export async function plan(
       }
       node.kind = "repeat";
       node.count = count;
-      node.evidence = adapterCount
-        ? "adapter"
-        : a("skeleton-count")
-          ? "explicit"
-          : "inferred";
-      node.ruleId = adapterCount
-        ? "adapter-page-size"
-        : typedCount
-          ? "type-tuple"
+      node.evidence = literalCount
+        ? "static"
+        : adapterCount
+          ? "adapter"
           : a("skeleton-count")
-            ? "repeat-explicit"
-            : "repeat-estimate";
+            ? "explicit"
+            : "inferred";
+      node.ruleId = literalCount
+        ? "repeat-literal"
+        : adapterCount
+          ? "adapter-page-size"
+          : typedCount
+            ? "type-tuple"
+            : a("skeleton-count")
+              ? "repeat-explicit"
+              : "repeat-estimate";
       if (estimated) estimatedDepth++;
       node.children = await element(f, n, weight * count, true);
       if (estimated) estimatedDepth--;
@@ -810,6 +812,16 @@ export function generate(
   intern?: (code: string) => string,
 ) {
   const ids = new Map<string, string>();
+  // Scope attributes are identical for all nodes belonging to one SFC.
+  // Compute them once per render, including the distinct slotted variant.
+  const scopesByCall = new Map<string, string>();
+  function scopeSpread(file: string, slot = false) {
+    if (!ids.has(file)) ids.set(file, "S" + ids.size);
+    const call = "scope(" + ids.get(file) + (slot ? ",'-s'" : "") + ")";
+    if (!scopesByCall.has(call))
+      scopesByCall.set(call, "a" + scopesByCall.size);
+    return "..." + scopesByCall.get(call);
+  }
   const q = JSON.stringify;
   function render(n: Node, root: boolean): string {
     if (n.kind === "repeat")
@@ -820,33 +832,29 @@ export function generate(
         n.children.map((x) => render(x, root)).join(",") +
         "]))"
       );
-    const scopes = [...new Set(n.scopes)].map((file) => {
-      if (!ids.has(file)) ids.set(file, "S" + ids.size);
-      return "...scope(" + ids.get(file) + ")";
-    });
-    for (const file of new Set(n.slotScopes)) {
-      if (!ids.has(file)) ids.set(file, "S" + ids.size);
-      scopes.push("...scope(" + ids.get(file) + ",'-s')");
-    }
+    const scopes = [...new Set(n.scopes)].map((file) => scopeSpread(file));
+    for (const file of new Set(n.slotScopes))
+      scopes.push(scopeSpread(file, true));
     const props = {
       ...n.attrs,
       class: n.classes.join(" "),
       style: n.style,
       ...(root ? { "aria-hidden": "true", "data-ossify": "" } : {}),
     };
-    return (
-      "h(" +
-      q(n.tag) +
-      ",{..." +
-      q(props) +
-      "," +
-      scopes.join(",") +
-      "},[" +
-      n.children.map((x) => render(x, false)).join(",") +
-      "])"
-    );
+    const serialized = q(props);
+    const attrs = scopes.length
+      ? serialized.slice(0, -1) + "," + scopes.join(",") + "}"
+      : serialized;
+    const children = n.children.length
+      ? ",[" + n.children.map((x) => render(x, false)).join(",") + "]"
+      : "";
+    return "h(" + q(n.tag) + "," + attrs + children + ")";
   }
-  const body = plan.roots.map((n) => render(n, true)).join(",");
+  const roots = plan.roots.map((n) => render(n, true)).join(",");
+  const setup = [...scopesByCall]
+    .map(([call, id]) => "const " + id + "=" + call + ";")
+    .join("");
+  const body = "{" + setup + "return [" + roots + "]}";
   // Compile equivalent render trees once. Scope owners remain live imports
   // evaluated at draw time, including in cyclic component graphs.
   if (intern) {
@@ -856,7 +864,7 @@ export function generate(
       [
         "import {h,Fragment} from 'vue'",
         "import {scope} from 'virtual:ossify-runtime'",
-        "export default (" + params + ")=>[" + body + "]",
+        "export default (" + params + ")=>" + body,
       ].join("\n"),
     );
     return [
@@ -877,7 +885,7 @@ export function generate(
         "import " + id + " from " + q("virtual:ossify-source/" + file),
     ),
     "const scope=(c,s='')=>c.__scopeId?{[c.__scopeId+s]:''}:{}",
-    "const draw=()=>[" + body + "]",
+    "const draw=()=>" + body,
     dev
       ? `
  import {shallowRef} from 'vue'

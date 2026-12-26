@@ -198,38 +198,52 @@ export function safeWait(s: string) {
     return false;
   }
 }
+const textSizes: Record<string, string> = {
+  name: "16ch",
+  fullname: "16ch",
+  email: "24ch",
+  price: "8ch",
+  amount: "8ch",
+  createdat: "16ch",
+  updatedat: "16ch",
+  title: "70%",
+};
 export function estimate(
   field: string,
   heading: boolean,
   lines?: number,
   width?: string,
 ) {
+  return estimateText(field, heading, lines, width).widths;
+}
+export function estimateText(
+  field: string,
+  heading: boolean,
+  lines?: number,
+  width?: string,
+) {
   const name = field.replaceAll("_", "").toLowerCase();
-  const sizes: Record<string, string> = {
-    name: "16ch",
-    fullname: "16ch",
-    email: "24ch",
-    price: "8ch",
-    amount: "8ch",
-    createdat: "16ch",
-    updatedat: "16ch",
-    title: "70%",
-  };
-  const n = lines ?? (["bio", "description"].includes(name) ? 3 : 1);
-  return Array.from(
-    { length: n },
-    (_, i) =>
-      width ??
-      (n > 1
-        ? i === n - 1
-          ? "65%"
-          : "100%"
-        : Object.hasOwn(sizes, name)
-          ? sizes[name]
+  const n = lines ?? (!width && ["bio", "description"].includes(name) ? 3 : 1);
+  const known = Object.hasOwn(textSizes, name);
+  const ruleId = lines
+    ? "explicit-lines"
+    : width
+      ? "length"
+      : n > 1
+        ? "multiline-field"
+        : known
+          ? "field-width"
           : heading
-            ? "70%"
-            : "60%"),
+            ? "default-heading"
+            : "default-text";
+  const widths = Array.from({ length: n }, (_, i) =>
+    n > 1
+      ? i === n - 1
+        ? "65%"
+        : "100%"
+      : (width ?? (known ? textSizes[name] : heading ? "70%" : "60%")),
   );
+  return { widths, ruleId };
 }
 export type Node = {
   origin: { file: string; start: number; end: number };

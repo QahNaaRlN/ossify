@@ -146,11 +146,15 @@ export class Graph {
     this.relativePaths.set(file, rel);
     return rel;
   };
-  inside = (file: string) =>
-    !path.isAbsolute(this.rel(file)) &&
-    this.rel(file) !== ".." &&
-    !this.rel(file).startsWith("../") &&
-    !this.rel(file).split("/").includes("node_modules");
+  inside = (file: string) => {
+    const rel = this.rel(file);
+    return (
+      !path.isAbsolute(rel) &&
+      rel !== ".." &&
+      !rel.startsWith("../") &&
+      !rel.split("/").includes("node_modules")
+    );
+  };
   id(file: string, n: El) {
     return hash(this.rel(file) + "#" + n.loc.source);
   }

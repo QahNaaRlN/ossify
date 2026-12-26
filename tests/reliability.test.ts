@@ -274,3 +274,38 @@ it("follows renamed local re-exports and invalidates their chain", async () => {
   server.invalidate(root + "/ui.ts");
   expect((await compile()).roots[0].ruleId).toBe("unknown");
 });
+
+import ossify from "../packages/vite-plugin/index.js";
+import { mkdirSync } from "node:fs";
+it("checks TypeScript metadata only when enabled without importing its implementation", () => {
+  const { root, put } = fixture();
+  mkdirSync(root + "/node_modules/typescript", { recursive: true });
+  put(
+    "node_modules/typescript/package.json",
+    JSON.stringify({ name: "typescript", version: "6.0.0" }),
+  );
+  put("node_modules/typescript/index.js", 'throw Error("should not load")');
+  const initialize = (typeAnalysis: "off" | "on-demand") =>
+    (ossify({ typeAnalysis }).configResolved as Function)({
+      root,
+      command: "build",
+      resolve: { alias: [] },
+      build: { outDir: "dist" },
+    });
+  expect(() => initialize("off")).not.toThrow();
+  expect(() => initialize("on-demand")).toThrow(
+    /OSS008 Unsupported TypeScript/,
+  );
+});
+
+it("gives explicit line counts precedence over literal type widths", async () => {
+  const { compile, put } = fixture();
+  put(
+    "Card.vue",
+    '<script setup lang="ts">const props=defineProps<{label:"Hello"}>()</script><template><p skeleton-lines="3">{{props.label}}</p></template>',
+  );
+  const root = (await compile()).roots[0];
+  const lines = root.children.filter((n) => n.kind === "text");
+  expect(lines.map((n) => n.style.width)).toEqual(["100%", "100%", "65%"]);
+  expect(lines[0].evidence).toBe("explicit");
+});
