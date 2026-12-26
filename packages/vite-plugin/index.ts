@@ -159,7 +159,9 @@ export default function ossify(options: Options = {}): Plugin & {
       )
         return "\0" + id;
       if (id.startsWith(source)) {
-        const file = normalizePath(path.resolve(root, id.slice(source.length)));
+        const file = normalizePath(
+          path.resolve(graph.physicalRoot, id.slice(source.length)),
+        );
         if (graph.inside(file) && file.endsWith(".vue")) return file;
       }
     },

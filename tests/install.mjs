@@ -67,11 +67,11 @@ try {
     join(demo, "dev.mjs"),
     `
  import {createServer} from 'vite'
- import {readFileSync} from 'node:fs'
+ import {readFileSync,realpathSync} from 'node:fs'
  if(!readFileSync(new URL(import.meta.resolve('vite-plugin-ossify/style.css')),'utf8').includes('.ossify-fill'))throw Error('Missing stylesheet')
  import {vueQueryAdapter} from 'vite-plugin-ossify/vue-query'
  if(!vueQueryAdapter().matchQuery) throw Error('Missing Vue Query adapter')
- const server=await createServer({optimizeDeps:{noDiscovery:true,include:[]},server:{preTransformRequests:false}})
+ const server=await createServer({root:realpathSync.native(process.cwd()),optimizeDeps:{noDiscovery:true,include:[]},server:{preTransformRequests:false}})
  try{
   await server.listen()
   const code=await server.transformRequest('/App.vue')

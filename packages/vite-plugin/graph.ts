@@ -71,7 +71,7 @@ export class Graph {
   }
   private attempted = false;
   private signature: string;
-  private readonly physicalRoot: string;
+  readonly physicalRoot: string;
   constructor(
     readonly root: string,
     readonly config: Config,
