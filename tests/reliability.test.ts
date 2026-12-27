@@ -728,3 +728,41 @@ it("only skips source maps for builds with sourcemap disabled", async () => {
   }
   expect(outputs.size).toBe(1);
 });
+it("shares production CSS and reuses a resolved default scope import", async () => {
+  const { root, put, page } = fixture();
+  put(
+    "Card.vue",
+    "<template><p>Item</p></template><style scoped>p{margin:0}</style>",
+  );
+  const plugin = ossify();
+  (plugin.configResolved as Function)({
+    root,
+    command: "build",
+    resolve: { alias: [] },
+    build: { outDir: "dist", sourcemap: false },
+  });
+  const transform =
+    typeof plugin.transform === "function"
+      ? plugin.transform
+      : plugin.transform!.handler;
+  const context = {
+    environment: {},
+    resolve: async () => ({ id: resolve(root, "Card.vue") }),
+    addWatchFile() {},
+    warn() {},
+  };
+  const { code } = await (transform as Function).call(
+    context,
+    readFileSync(page, "utf8"),
+    page,
+  );
+  const warm = await (transform as Function).call(
+    context,
+    readFileSync(page, "utf8"),
+    page,
+  );
+  expect(warm.code).toBe(code);
+  expect(code).toContain("Card.__scopeId");
+  expect(code).not.toContain("virtual:ossify-source/");
+  expect(code).not.toContain("virtual:ossify.css");
+});

@@ -1155,6 +1155,7 @@ export function generate(
   dev = false,
   intern?: (code: string) => string,
   binding?: string,
+  bindings?: ReadonlyMap<string, string>,
 ) {
   const ids = new Map<string, string>();
   // Scope attributes are identical for all nodes belonging to one SFC.
@@ -1214,29 +1215,31 @@ export function generate(
     const params = [...ids.values()].join(",");
     const prefix = binding ?? "";
     const draw = prefix + "Draw";
-    const scopes = [...ids.values()]
-      .map((id) => prefix + id + ".__scopeId")
+    const scopes = [...ids]
+      .map(([file, id]) => (bindings?.get(file) ?? prefix + id) + ".__scopeId")
       .join(",");
     const template = intern(
       [
         "import {h,Fragment} from 'vue'",
         "import {scope} from 'virtual:ossify-runtime'",
+        "import 'virtual:ossify.css'",
         "export default (" + params + ")=>" + body,
       ].join("\n"),
     );
     const declaration = binding ? "const " + binding + "=" : "export default ";
     return [
       "import " + draw + " from " + q(template) + ";",
-      "import 'virtual:ossify.css';",
-      ...[...ids].map(
-        ([file, id]) =>
-          "import " +
-          prefix +
-          id +
-          " from " +
-          q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
-          ";",
-      ),
+      ...[...ids]
+        .filter(([file]) => !bindings?.has(file))
+        .map(
+          ([file, id]) =>
+            "import " +
+            prefix +
+            id +
+            " from " +
+            q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
+            ";",
+        ),
       declaration +
         "{inheritAttrs:false,render:()=>" +
         draw +
