@@ -33,11 +33,12 @@ function fail(){throw Error('loading binding executed')}
 globalThis.${key}Toggle=i=>bits.value[i]=!bits.value[i]
 </script><template><section class="${key}">${ids.map((i) => `<template v-if="choices[${i}].compact">${branch(i, "short")}</template><template v-else>${branch(i, "tall")}</template>`).join("")}</section></template>`;
 }
+put("Opaque.js", 'export default {setup(){throw Error("unexpected mount")}}');
 put("Control.vue", view(true));
 put("Subject.vue", view(false));
 put(
   "App.vue",
-  '<script setup>import Control from "./Control.vue";import Subject from "./Subject.vue"</script><template><div><Control/><Subject/></div></template>',
+  '<script setup>import Control from "./Control.vue";import Subject from "./Subject.vue";import Opaque from "./Opaque.js";const busy=true</script><template><div><Control/><Subject/><table v-skeleton="busy"><tbody><tr><td>A</td><Opaque class="unknown-cell"/><td>B</td></tr><Opaque class="unknown-row"/></tbody></table></div></template>',
 );
 const entry =
   'import App from "./App.vue";import {createSSRApp} from "vue";globalThis.calls={control:0,plugin:0};const app=createSSRApp(App);';
@@ -81,7 +82,7 @@ await build(client.options);
 const plans = (x) =>
   x.plugin.api.plans().sort((a, b) => a.id.localeCompare(b.id));
 const ir = plans(server);
-assert.equal(ir.length, 2 * n);
+assert.equal(ir.length, 2 * n + 1);
 assert.deepEqual(plans(client), ir);
 assert(!/private-marker|fail\(|choices\[/.test(JSON.stringify(ir)));
 put(
@@ -108,6 +109,16 @@ try {
   });
   await page.goto(vite.resolvedUrls.local[0]);
   await page.waitForFunction(() => window.ready, null, { timeout: 5000 });
+  assert.equal(
+    await page
+      .locator("tbody > tr:first-child > td.unknown-cell:nth-child(2)")
+      .count(),
+    1,
+  );
+  assert.equal(
+    await page.locator("tbody > tr:nth-child(2) > td.unknown-row").count(),
+    1,
+  );
   const result = await page.evaluate(async () => {
     const get = () => [
       ...document.querySelectorAll(".plugin > div[data-ossify]"),

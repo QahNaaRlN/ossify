@@ -406,6 +406,74 @@ export async function plan(
     }
     return result;
   }
+  // The HTML parser foster-parents stray spans out of a table before
+  // hydration. Repair only local replacements, never reparent real content.
+  function structuralFallback(
+    f: Source,
+    parent: El,
+    nodes: Node[],
+    weight: number,
+  ) {
+    const tag = parent.tag;
+    for (const node of nodes) {
+      if (node.kind === "repeat") {
+        structuralFallback(
+          f,
+          parent,
+          node.children,
+          weight * (node.count ?? 1),
+        );
+        continue;
+      }
+      if (
+        node.tag !== "span" ||
+        node.kind !== "shape" ||
+        node.evidence !== "fallback"
+      )
+        continue;
+      if (tag === "ul" || tag === "ol") {
+        node.tag = "li";
+        node.style.display = "block";
+        continue;
+      }
+      if (tag === "colgroup") {
+        node.tag = "col";
+        node.style.display = "table-column";
+        continue;
+      }
+      const depth = tag === "table" ? 2 : tag === "tr" ? 0 : 1;
+      const wrappers = Math.min(depth, Math.floor(remaining / weight));
+      let cell = node;
+      if (wrappers) {
+        cell = { ...node };
+        Object.assign(node, base(f, parent.loc, depth === 2 ? "tbody" : "tr"), {
+          evidence: "fallback",
+          ruleId: "table-fallback",
+        });
+        remaining -= wrappers * weight;
+        if (wrappers === 2) {
+          const row = base(f, parent.loc, "tr");
+          row.children = [cell];
+          node.children = [row];
+        } else node.children = [cell];
+      }
+      // When the budget ends at the row or section, keep that valid box.
+      cell.tag =
+        wrappers === depth
+          ? tag === "thead"
+            ? "th"
+            : "td"
+          : depth - wrappers === 2
+            ? "tbody"
+            : "tr";
+      cell.style.display =
+        cell.tag === "tr"
+          ? "table-row"
+          : cell.tag === "tbody"
+            ? "table-row-group"
+            : "table-cell";
+    }
+  }
   async function element(
     f: Source,
     n: El,
@@ -920,6 +988,19 @@ export async function plan(
     }
     remaining -= weight;
     node.children = await children(f, n.children, weight, n);
+    if (
+      [
+        "tr",
+        "thead",
+        "tbody",
+        "tfoot",
+        "table",
+        "colgroup",
+        "ul",
+        "ol",
+      ].includes(tag)
+    )
+      structuralFallback(f, n, node.children, weight);
     // A non-shrinking panel can starve the flexible column on narrow cards.
     const columns = node.children;
     if (
