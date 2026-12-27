@@ -521,3 +521,27 @@ it("T08-2 keeps unknown cells and repeated rows inside the table", async () => {
   expect(repeat.children[0].children[0].tag).toBe("td");
   expect(tree.roots[1].children[0].tag).toBe("li");
 });
+it("T01 bounds numeric Vue ranges without evaluating expressions", async () => {
+  for (const [source, length] of [
+    ["100", 100],
+    ["0", 0],
+    ["(3)", 3],
+    ["1e6", 1000000],
+    ["0xff", 255],
+    ["3 + call()", 1],
+    ["2.5", 1],
+    ["'100'", 1],
+  ] as const) {
+    const { tree, warnings } = await compile(
+      sfc(`<div><p v-for="i in ${source}">x</p></div>`),
+    );
+    const repeat = tree.roots[0].children[0];
+    expect(repeat?.count ?? 0, source).toBe(Math.min(24, length));
+    expect(warnings.join().includes("OSS005")).toBe(length > 24);
+    if (length > 1) expect(repeat.ruleId).toBe("repeat-literal");
+  }
+  const { tree } = await compile(
+    sfc('<p v-for="i in 100" skeleton-count="2">x</p>'),
+  );
+  expect(tree.roots[0].count).toBe(2);
+});
