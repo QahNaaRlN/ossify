@@ -49,7 +49,7 @@ const tokens = [0, 1, 2, 3].map((cap) => {
 put(
   "TextCases.vue",
   `<script setup>const description="value"</script>
-<template><article>${cases.join("")}<div style="height:5px">{{null}}</div>${tokens.join("")}<aside style="display:flex;flex-wrap:wrap"><label>Search <input class="query"/></label><input type="text" style="width:60px;height:24px;box-sizing:border-box"/></aside></article></template>`,
+<template><article>${cases.join("")}<div style="height:5px">{{null}}</div>${tokens.join("")}<header style="display:flex;align-items:center;font:16px/28px sans-serif">Preview</header><aside style="display:flex;flex-wrap:wrap"><label>Search <input class="query"/></label><input type="text" style="width:60px;height:24px;box-sizing:border-box"/></aside></article></template>`,
 );
 const plugin = ossify();
 const options = {
@@ -165,6 +165,11 @@ try {
       };
     });
   assert.equal(await page.locator("input").count(), 0);
+  const lineHeight = () =>
+    page
+      .locator("article > header")
+      .evaluate((el) => el.getBoundingClientRect().height);
+  const height = await lineHeight();
   const placeholder = await form();
   await page.evaluate(() => window.finish());
   await page.locator("article:not([data-ossify])").waitFor();
@@ -177,6 +182,7 @@ try {
   for (const [i, width] of [80, 120, 240, 600].entries())
     assert.deepEqual(tokensBefore[i], await measure(width, "monospace"));
   await measure(600, "serif");
+  assert.equal(height, await lineHeight());
   const actual = await form();
   console.log({ placeholder, actual });
   assert(Math.abs(placeholder.height - actual.height) <= 1);

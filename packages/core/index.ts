@@ -285,6 +285,9 @@ export const css = (motion: string) => `
 .ossify-split > .flex-1{flex-basis:min(100%,16em)}
 .ossify-split > .shrink-0 .flex-col.shrink-0{flex-shrink:1}
 .ossify-line{height:.84em}
+@supports (height:1lh){
+.ossify-line.ossify-run{height:1lh;vertical-align:top;clip-path:inset(max(0px,.5lh - .42em) 0 round var(--ossify-radius,5px))}
+}
 @supports (height:1lh) and (mask-image:linear-gradient(black,black)){
 .ossify-line.ossify-token{display:block;height:auto;overflow:hidden;user-select:none;mask-image:repeating-linear-gradient(transparent 0 .1lh,black .1lh .9lh,transparent .9lh 1lh)}
 .ossify-line.ossify-token::before{content:var(--ossify-units,"");visibility:hidden;white-space:normal;overflow-wrap:anywhere;word-break:break-all}

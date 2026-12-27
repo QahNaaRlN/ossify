@@ -29,7 +29,22 @@ export function measure(selector) {
     const control = el.matches("button,input,textarea,select");
     const media = el.matches("img,svg,video,canvas");
     if (bar || control || media) {
-      add(bar ? "bar" : control ? "control" : "media", rect);
+      // A line box may be taller than its painted bar. Account for
+      // symmetric vertical CSS insets without consulting the plan.
+      const inset =
+        bar && /^inset\(([\d.]+)px 0px(?: round |\))/.exec(css.clipPath);
+      const dy = inset ? Number(inset[1]) : 0;
+      add(
+        bar ? "bar" : control ? "control" : "media",
+        dy
+          ? {
+              left: rect.left,
+              right: rect.right,
+              top: rect.top + dy,
+              bottom: rect.bottom - dy,
+            }
+          : rect,
+      );
       return;
     }
     const next = { ...clip };

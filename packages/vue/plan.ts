@@ -401,6 +401,18 @@ export async function plan(
                 line.style["max-height"] = limit + "lh";
             }
           }
+          // Flex and grid turn a lone text run into an anonymous item.
+          // Reserve the inherited line box independently of the painted bar.
+          if (
+            parent &&
+            nodes.length === 1 &&
+            !lines &&
+            widths.length === 1 &&
+            !dynamic &&
+            !line.classes.includes("ossify-token") &&
+            !attr(parent, "skeleton-height")
+          )
+            line.classes.push("ossify-run");
           // A percentage alone has no intrinsic width in an empty flex item.
           if (
             dynamic &&
@@ -1143,6 +1155,7 @@ export function generate(
   dev = false,
   intern?: (code: string) => string,
   binding?: string,
+  bindings?: ReadonlyMap<string, string>,
 ) {
   const ids = new Map<string, string>();
   // Scope attributes are identical for all nodes belonging to one SFC.
@@ -1202,29 +1215,31 @@ export function generate(
     const params = [...ids.values()].join(",");
     const prefix = binding ?? "";
     const draw = prefix + "Draw";
-    const scopes = [...ids.values()]
-      .map((id) => prefix + id + ".__scopeId")
+    const scopes = [...ids]
+      .map(([file, id]) => (bindings?.get(file) ?? prefix + id) + ".__scopeId")
       .join(",");
     const template = intern(
       [
         "import {h,Fragment} from 'vue'",
         "import {scope} from 'virtual:ossify-runtime'",
+        "import 'virtual:ossify.css'",
         "export default (" + params + ")=>" + body,
       ].join("\n"),
     );
     const declaration = binding ? "const " + binding + "=" : "export default ";
     return [
       "import " + draw + " from " + q(template) + ";",
-      "import 'virtual:ossify.css';",
-      ...[...ids].map(
-        ([file, id]) =>
-          "import " +
-          prefix +
-          id +
-          " from " +
-          q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
-          ";",
-      ),
+      ...[...ids]
+        .filter(([file]) => !bindings?.has(file))
+        .map(
+          ([file, id]) =>
+            "import " +
+            prefix +
+            id +
+            " from " +
+            q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
+            ";",
+        ),
       declaration +
         "{inheritAttrs:false,render:()=>" +
         draw +

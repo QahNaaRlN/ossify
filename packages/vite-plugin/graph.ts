@@ -49,7 +49,11 @@ function reexports(source: string) {
 export type Resolve = (id: string, file: string) => Promise<string | undefined>;
 export const hash = (s: string) =>
   createHash("sha256").update(s).digest("hex").slice(0, 20);
-type Result = { tree: SkeletonPlan; warnings: string[] };
+type Result = {
+  tree: SkeletonPlan;
+  warnings: string[];
+  bindings?: Map<string, string>;
+};
 type Job = {
   promise: Promise<Result>;
   deps: Set<string>;
@@ -467,6 +471,10 @@ export class Graph {
                 ":1:1 Boundary changed. Reload the parent component.",
             );
           const start = performance.now();
+          // Keep the proof with the plan so warm and concurrent builds
+          // produce the same imports as a fresh build.
+          let bindings: Map<string, string> | undefined;
+          let defaults: Map<string, string> | undefined;
           const barrels = new Map<string, ReturnType<typeof reexports>>();
           const tree = await plan(owner, n, {
             config: this.config,
@@ -572,8 +580,29 @@ export class Graph {
                 )
                   return;
                 track(target);
-                if (target.endsWith(".vue"))
-                  return name === "default" ? this.get(target) : undefined;
+                if (target.endsWith(".vue")) {
+                  if (name !== "default") return;
+                  // Only the owner's direct default import is in scope in
+                  // script setup. Keep barrels and transitive imports separate.
+                  if (
+                    !this.live &&
+                    !owner.scoped &&
+                    !hop &&
+                    from === owner.file &&
+                    target === normalizePath(resolved)
+                  ) {
+                    defaults ??= new Map(
+                      [...owner.imports].map(([local, source]) => [
+                        source,
+                        local,
+                      ]),
+                    );
+                    const local = defaults.get(spec);
+                    if (local)
+                      (bindings ??= new Map()).set(this.rel(target), local);
+                  }
+                  return this.get(target);
+                }
                 const key = target + "#" + name;
                 if (visited.has(key)) return;
                 visited.add(key);
@@ -643,7 +672,7 @@ export class Graph {
             const current = this.jobs.get(key);
             if (current?.deps === deps) current.absent = absent;
           }
-          return { tree, warnings };
+          return { tree, warnings, bindings };
         });
         job = { promise, deps };
         this.jobs.set(key, job);

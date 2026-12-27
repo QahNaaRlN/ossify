@@ -198,6 +198,7 @@ export default function ossify(options: Options = {}): Plugin & {
       dev && !ssr,
       dev ? undefined : intern,
       binding,
+      binding ? result.bindings : undefined,
     );
     if (dev && !binding) modules.set(result.tree, js);
     graph.timings.generate += performance.now() - start;
