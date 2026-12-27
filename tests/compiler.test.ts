@@ -436,3 +436,21 @@ it("propagates only common nested lengths to a declared loop item prop", async (
     expect(group.children[0].children[0].count).toBe(size === 2 ? 2 : 1);
   }
 });
+
+it("keeps safe inline tracks without resources, active effects or global positioning", async () => {
+  const { tree, code } = await compile(
+    sfc(
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));position:fixed;animation:spin 1s;background:url(/trap);width:expression(trap);--payload:secret;gap:4px 8px"><p style="flex:1 0 var(--size);order:-1">x</p></div>',
+    ),
+  );
+  expect(tree.roots[0].style).toEqual({
+    display: "grid",
+    "grid-template-columns": "repeat(auto-fit,minmax(80px,1fr))",
+    gap: "4px 8px",
+  });
+  expect(tree.roots[0].children[0].style).toEqual({
+    flex: "1 0 var(--size)",
+    order: "-1",
+  });
+  expect(code).not.toMatch(/trap|spin|secret|fixed|animation/);
+});

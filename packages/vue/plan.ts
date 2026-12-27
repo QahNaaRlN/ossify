@@ -1,3 +1,4 @@
+import { layoutValue } from "./layout.js";
 import { literal, nestedCounts, type Collection } from "./array-facts.js";
 import { columnCount } from "./collection.js";
 import { conditionValue, forward } from "./visibility.js";
@@ -405,22 +406,17 @@ export async function plan(
       if (v && size.test(v)) node.style[prop] = v;
       else if (v && /^\d+$/.test(v)) node.style[prop] = v + "px";
     }
-    for (const item of (a("style") ?? "").split(";")) {
-      const [k, v] = item.split(":").map((x) => x.trim());
-      if (
-        /^(width|height|min-width|min-height|max-width|max-height|padding|margin|gap|border-radius|flex-basis)$/.test(
-          k,
-        ) &&
-        size.test(v) &&
-        !node.style[k]
-      )
-        node.style[k] = v;
-      if (
-        (k === "display" && /^(?:inline-)?(?:grid|flex)$/.test(v)) ||
-        (k === "flex-direction" && /^(?:row|column)(?:-reverse)?$/.test(v))
-      )
-        node.style[k] = v;
-      if (k === "aspect-ratio" && /^\d+\s*\/\s*\d+$/.test(v)) node.style[k] = v;
+    const inline = a("style");
+    if (inline && !/["'\\]|\/\*/.test(inline)) {
+      for (const declaration of inline.split(";")) {
+        const separator = declaration.indexOf(":");
+        if (separator < 1) continue;
+        const key = declaration.slice(0, separator).trim().toLowerCase();
+        if ((key === "width" || key === "height") && a("skeleton-" + key))
+          continue;
+        const value = declaration.slice(separator + 1).trim();
+        if (layoutValue(key, value)) node.style[key] = value;
+      }
     }
     if (
       f.styles.some(
@@ -736,6 +732,11 @@ export async function plan(
       tag === "legend"
     )
       node.tag = "div";
+    if (
+      (tag === "col" || tag === "colgroup") &&
+      /^[1-9]\d{0,3}$/.test(a("span") ?? "")
+    )
+      node.attrs.span = a("span")!;
     for (const k of ["colspan", "rowspan"])
       if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
         node.attrs[k] = a(k)!;
