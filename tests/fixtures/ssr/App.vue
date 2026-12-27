@@ -17,6 +17,7 @@ function finish() {
     <Panel v-skeleton="busy" class="first">
       <template #heading><h2 class="wide">Account</h2></template>
       <Badge />
+      <p style="overflow-wrap: anywhere">private-token-placeholder</p>
       <template #footer><input value="private" /></template>
     </Panel>
     <Panel v-skeleton="busy" class="second">

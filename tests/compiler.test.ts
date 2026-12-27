@@ -545,3 +545,20 @@ it("T01 bounds numeric Vue ranges without evaluating expressions", async () => {
   );
   expect(tree.roots[0].count).toBe(2);
 });
+it("bounds text flow and preserves single-line, unknown and explicit cases", async () => {
+  for (const [body, extra, expected] of [
+    ["z".repeat(512), "", true],
+    ["z".repeat(513), "", false],
+    ["{{ read() }}", "", false],
+    ["visible", 'class="truncate"', false],
+    ["visible", 'skeleton-width="5ch"', false],
+    ["visible", 'skeleton-lines="2"', false],
+  ] as const) {
+    const { tree, code } = await compile(
+      sfc(`<p style="overflow-wrap:anywhere" ${extra}>${body}</p>`),
+    );
+    expect(code.includes("--ossify-units")).toBe(expected);
+    expect(code).not.toContain(body);
+    expect(JSON.stringify(tree)).not.toContain(body);
+  }
+});
