@@ -3,6 +3,17 @@
 const geometry =
   /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)(?:-(?:top|right|bottom|left|(?:inline|block)(?:-(?:start|end))?))?|(?:row-|column-)?gap|border-radius|border-spacing|flex(?:-grow|-shrink|-basis)?|order|grid-(?:template-|auto-)?(?:columns|rows)|grid-(?:column|row)(?:-start|-end)?|aspect-ratio)$/;
 const keywords: Record<string, RegExp> = {
+  direction: /^(?:ltr|rtl)$/,
+  "text-align": /^(?:start|end|left|right|center|justify)$/,
+  "white-space": /^(?:normal|nowrap|pre|pre-line|pre-wrap|break-spaces)$/,
+  "word-break": /^(?:normal|break-all|keep-all|break-word)$/,
+  "overflow-wrap": /^(?:normal|anywhere|break-word)$/,
+  "font-size": /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)$/,
+  "font-weight": /^(?:normal|bold|[1-9]00)$/,
+  "line-height": /^(?:normal|(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)?)$/,
+  "letter-spacing": /^(?:normal|-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em))$/,
+  "line-clamp": /^[1-9]\d?$/,
+  "-webkit-line-clamp": /^[1-9]\d?$/,
   display:
     /^(?:(?:inline-)?(?:flex|grid|block)|inline|flow-root|table(?:-cell|-row)?)$/,
   "flex-direction": /^(?:row|column)(?:-reverse)?$/,

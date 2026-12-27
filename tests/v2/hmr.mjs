@@ -11,7 +11,7 @@ const root = mkdtempSync(resolve("artifacts/v2", "hot-"));
 const write = (file, src) => writeFileSync(resolve(root, file), src);
 write(
   "index.html",
-  '<main></main><script type="module" src="/entry.js"></script>',
+  '<!doctype html><main></main><script type="module" src="/entry.js"></script>',
 );
 write(
   "entry.js",
@@ -72,6 +72,7 @@ try {
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(15000);
     await page.goto(server.resolvedUrls.local[0]);
+    assert.equal(await page.evaluate(() => document.compatMode), "CSS1Compat");
     await page.locator("[data-ossify].card1").waitFor({ state: "attached" });
     await page.evaluate(() => (window.persist = true));
     assert(stale);

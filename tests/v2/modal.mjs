@@ -15,7 +15,7 @@ function put(file, data) {
 }
 put(
   "index.html",
-  '<link rel="icon" href="data:,"><button id="outside">Focus</button><main></main><script type="module" src="/entry.js"></script>',
+  '<!doctype html><link rel="icon" href="data:,"><button id="outside">Focus</button><main></main><script type="module" src="/entry.js"></script>',
 );
 put(
   "entry.js",
@@ -101,6 +101,7 @@ try {
   page.on("pageerror", (e) => errors.push(String(e)));
   page.setDefaultTimeout(5000);
   await page.goto(server.resolvedUrls.local[0]);
+  assert.equal(await page.evaluate(() => document.compatMode), "CSS1Compat");
   await page.locator(".ossify-modal-panel").nth(1).waitFor();
   const state = () =>
     page.evaluate(() => ({
