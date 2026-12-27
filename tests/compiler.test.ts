@@ -677,3 +677,61 @@ describe("per-instance Vue scalar facts", () => {
     ).not.toContain("selected");
   });
 });
+describe("resolved states and unknown collections", () => {
+  it("propagates the loading predicate as falsy, without inventing strict equality", async () => {
+    const app = read(
+      "App.vue",
+      sfc(
+        '<Child v-skeleton="wait" :pending="wait" :error="false"/>',
+        'import Child from "./Child.vue";defineProps(["wait"])',
+      ),
+      config,
+    );
+    const child = read(
+      "Child.vue",
+      sfc(
+        '<div v-if="pending" class="wait-state"/><div v-else-if="error" class="error-state"/><div v-else class="ready-state"><i v-if="pending === false" class="strict-state"/></div>',
+        'defineProps(["pending","error"])',
+      ),
+      config,
+    );
+    const tree = await plan(app, app.boundaries[0], {
+      id: "one",
+      relative: (x) => x,
+      config,
+      warn: () => {},
+      resolve: async () => child,
+    });
+    expect(generate(tree)).toContain("ready-state");
+    expect(generate(tree)).not.toMatch(/wait-state|error-state|strict-state/);
+  });
+  it("distinguishes known empty, populated and failed states in order", async () => {
+    const leaf = sfc(
+      '<p v-if="error" class="failed-state"/><p v-else-if="rows.length === 0" class="empty-state"/><p v-else class="list-state"/>',
+      'defineProps(["error","rows"])',
+    );
+    for (const [attrs, chosen] of [
+      [':rows="[]" :error="false"', "empty"],
+      [':rows="[1]" :error="false"', "list"],
+      [':rows="[]" :error="true"', "failed"],
+      [':rows="[]" :error="unknown"', ""],
+    ]) {
+      const { code } = await compile(
+        sfc("<Child " + attrs + "/>", 'import Child from "./Child.vue"'),
+        { "./Child.vue": leaf },
+      );
+      for (const name of ["failed", "empty", "list"])
+        expect(code.includes(name + "-state")).toBe(name === chosen);
+    }
+  });
+  it("reserves one anonymous list area without revealing guarded branches", async () => {
+    const { code } = await compile(
+      sfc(
+        '<main><h1>Title</h1><Busy v-if="busy"/><div v-else-if="rows.length > 0" class="private-list"><Row v-for="row in rows"/></div><div v-else class="private-empty">empty</div></main>',
+        "defineProps(['busy','rows'])",
+      ),
+    );
+    expect(code).toContain("ossify-collection-state");
+    expect(code).not.toContain("private-");
+  });
+});

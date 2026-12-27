@@ -364,6 +364,28 @@ export async function plan(
     }
     return visit(n);
   }
+  // An exhaustive list/empty switch occupies one public region. Keep
+  // its cardinality and private controls opaque, including prior guards.
+  function collectionSwitch(nodes: RootNode["children"], start: number) {
+    let list = false;
+    for (let i = start; i < nodes.length && i < start + 32; i++) {
+      const n = nodes[i];
+      if (n.type === 3) continue;
+      if (
+        n.type !== 1 ||
+        directive(n, "for") ||
+        directive(n, "show") ||
+        attr(n, "skeleton-ignore") != null
+      )
+        return false;
+      if (directive(n, "else")) return list && n.children.length > 0;
+      const test = expr(n, "if") ?? expr(n, "else-if");
+      if (!test || (i > start && !directive(n, "else-if"))) return false;
+      if (/^[$\w]+(?:\.[$\w]+)?\.length(?:\s*(?:===|!==|>)\s*0)?$/.test(test))
+        list = true;
+    }
+    return false;
+  }
   async function children(
     f: Source,
     nodes: RootNode["children"],
@@ -403,6 +425,28 @@ export async function plan(
         if (alternative && !takeAlternative && !dataAlternative) continue;
         takeAlternative = condition === "false";
         if (takeAlternative) continue;
+        if (
+          condition &&
+          condition !== "true" &&
+          !dataAlternative &&
+          !readsData(f, n, condition) &&
+          collectionSwitch(nodes, i)
+        ) {
+          const box = base(f, n.loc, "span");
+          box.kind = "shape";
+          box.classes = ["ossify-fill", "ossify-collection-state"];
+          box.ruleId = "conditional-fallback";
+          box.evidence = "fallback";
+          result.push(box);
+          remaining -= weight;
+          report(
+            f,
+            n.loc,
+            "OSS004",
+            "Unresolved collection state. Reserved one neutral row.",
+          );
+          continue;
+        }
         if (
           alternative &&
           !dataAlternative &&
@@ -1110,6 +1154,7 @@ export async function plan(
         child,
         environments.get(outer) ??
           (f === owner ? (ownerFacts ??= derive(owner)) : undefined),
+        n === boundary ? waiting : undefined,
       );
       const env = derive(child, props);
       for (const [name, binding] of slots)
