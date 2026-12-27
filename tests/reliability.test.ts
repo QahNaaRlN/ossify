@@ -425,6 +425,14 @@ it("recovers inferred width after an initially missing type file appears", async
   const width = async () =>
     (await compile()).roots[0].children[0].children[0].style.width;
   expect(await width()).toBe("60%");
+  // Changing only the template reuses negative resolutions. Every new
+  // plan must still subscribe to the missing type before it is created.
+  const source = readFileSync(root + "/Card.vue", "utf8");
+  for (let i = 0; i < 3; i++) {
+    put("Card.vue", source.replace("<p>", `<p class="rev${i}">`));
+    server.invalidate(root + "/Card.vue");
+    expect(await width()).toBe("60%");
+  }
   put("data.ts", 'export type Data={label:"Ready"}');
   expect(server.invalidate(root + "/data.ts").size).toBe(1);
   expect(await width()).toBe("5ch");
