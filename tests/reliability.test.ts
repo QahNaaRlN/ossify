@@ -143,7 +143,7 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
     'import ossify from "../dist/vite-plugin/index.js";export default {plugins:[ossify()]}',
   );
   const source =
-    '<script setup>const busy=true</script><template><div v-skeleton="busy"><Unknown v-for="i in list" :url="secret"/></div></template>';
+    '<script setup>const busy=true</script><template><div v-skeleton="busy"><Unknown v-for="i in list" :url="secret"/><p v-for="i in 3">x</p></div></template>';
   put("Unused.vue", source);
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ["../dist/cli/index.js", ...args], {
@@ -176,6 +176,12 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
       ruleId: "unknown",
       evidence: "fallback",
       reason: expect.any(String),
+    }),
+  );
+  expect(JSON.parse(details.stdout).explanations).toContainEqual(
+    expect.objectContaining({
+      ruleId: "repeat-literal",
+      reason: expect.stringContaining("range"),
     }),
   );
   expect(report.diagnostics[0]).toMatchObject({
