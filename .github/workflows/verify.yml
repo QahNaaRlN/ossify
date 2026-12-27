@@ -52,6 +52,7 @@ jobs:
           node tests/v2/modal.mjs
           node tests/v2/text.mjs
           node tests/v2/choices.mjs
+          node tests/v2/regions.mjs
           node tests/v2/tabs.mjs
           node tests/v2/flow.mjs
           OSSIFY_EDITS=1000 node --expose-gc tests/v2/stress.mjs

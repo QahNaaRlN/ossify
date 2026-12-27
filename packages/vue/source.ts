@@ -173,6 +173,30 @@ function dataPaths(program?: Program) {
   }
   return paths;
 }
+// A native host with a single flow child can delegate percentage
+// resolution to CSS. A fragment, component or slot owns no such box.
+const hosts = new Set([
+  "div",
+  "article",
+  "main",
+  "section",
+  "aside",
+  "header",
+  "footer",
+  "nav",
+]);
+function dedicatedChild(parent: El | undefined, child: El) {
+  return (
+    parent &&
+    hosts.has(parent.tag) &&
+    !directive(child, "for") &&
+    !parent.children.some(
+      (n) =>
+        n !== child && n.type !== 3 && (n.type !== 2 || !!n.content.trim()),
+    )
+  );
+}
+
 export function read(
   file: string,
   code: string,
@@ -241,15 +265,18 @@ export function read(
   const hints: SourceLocation[] = [];
   const boundaries: El[] = [];
   const shadowed = new WeakSet<El>();
+  let dedicated: WeakSet<El> | undefined;
   const localsAt = new WeakMap<El, string[]>();
   function visit(
     nodes: RootNode["children"],
     blocked = false,
     locals: string[] = [],
     explicit = false,
+    parent?: El,
   ) {
     for (const n of nodes) {
       if (n.type !== 1) continue;
+      let boundary = false;
       const scope =
         directive(n, "for") || directive(n, "slot")
           ? [
@@ -296,6 +323,7 @@ export function read(
               ),
             );
           boundaries.push(n);
+          boundary = true;
         }
         const key =
           p.type === 6
@@ -331,10 +359,13 @@ export function read(
           );
         hints.push(p.loc);
       }
-      const marked = explicit || !!directive(n, "skeleton");
-      if (c.mode === "smart" && (marked || directive(n, "if")))
+      const marked = explicit || boundary;
+      const candidate = c.mode === "smart" && (marked || !!directive(n, "if"));
+      if (candidate)
         consumers.push({ node: n, blocked: special, explicit: marked });
-      visit(n.children, special, scope, marked);
+      if ((boundary || candidate) && dedicatedChild(parent, n))
+        (dedicated ??= new WeakSet()).add(n);
+      visit(n.children, special, scope, marked, n);
     }
   }
   if (root) visit(root.children);
@@ -473,6 +504,7 @@ export function read(
     skipped,
     root,
     shadowed,
+    dedicated,
     localsAt,
     imports,
     hints,
