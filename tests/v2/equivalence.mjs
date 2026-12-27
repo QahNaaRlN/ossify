@@ -14,7 +14,7 @@ function project() {
   const put = (name, text) => writeFileSync(resolve(root, name), text);
   put(
     "index.html",
-    '<link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
+    '<!doctype html><link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
   );
   put(
     "entry.js",
@@ -101,6 +101,7 @@ async function run(dev, second) {
       ]);
     }
     await page.goto(server.resolvedUrls.local[0]);
+    assert.equal(await page.evaluate(() => document.compatMode), "CSS1Compat");
     if (dev) {
       await capture("cold", 48);
       await page.reload();

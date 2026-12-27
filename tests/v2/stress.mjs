@@ -15,7 +15,7 @@ function project() {
   const put = (name, text) => writeFileSync(resolve(root, name), text);
   put(
     "index.html",
-    '<link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
+    '<!doctype html><link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
   );
   put(
     "entry.js",
@@ -79,6 +79,7 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(10000);
   await page.goto(server.resolvedUrls.local[0]);
+  assert.equal(await page.evaluate(() => document.compatMode), "CSS1Compat");
   await page.locator(".Shared0").nth(1).waitFor({ state: "attached" });
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) reloads++;

@@ -11,7 +11,7 @@ const root = mkdtempSync(resolve(out, "fixture-"));
 const put = (name, data) => writeFileSync(resolve(root, name), data);
 put(
   "index.html",
-  '<link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
+  '<!doctype html><link rel="icon" href="data:,"><main></main><script type="module" src="/entry.js"></script>',
 );
 put(
   "entry.js",
@@ -129,6 +129,10 @@ try {
       await page.emulateMedia({ colorScheme: theme });
       await page.setViewportSize({ width, height: 520 });
       await page.goto(server.resolvedUrls.local[0]);
+      assert.equal(
+        await page.evaluate(() => document.compatMode),
+        "CSS1Compat",
+      );
       await page.locator("[data-ossify]").waitFor();
       const key = theme + "-" + width;
       const before = await snap(key + "-loading");

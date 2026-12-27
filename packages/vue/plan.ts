@@ -74,6 +74,49 @@ type Context = {
   warn: (s: string) => void;
   facts?: (f: Source, path: string) => Promise<FieldFacts | undefined>;
 };
+// No expression evaluation. Unknown (including a shadowable undefined)
+// differs from a known zero-length interpolation.
+function literalLength(expression: string) {
+  if (expression === "null") return 0;
+  if (!/^['"\x60\d]|^(?:true|false)$/.test(expression)) return;
+  try {
+    const n = parseExpression(expression);
+    if (
+      n.type === "StringLiteral" ||
+      n.type === "NumericLiteral" ||
+      n.type === "BooleanLiteral"
+    )
+      return Array.from(String(n.value)).length;
+    if (n.type === "TemplateLiteral" && !n.expressions.length)
+      return Array.from(n.quasis[0].value.cooked ?? "").length;
+  } catch {
+    /* Leave unsupported syntax dynamic. */
+  }
+}
+
+function lineLimit(parent: El) {
+  const classes = (attr(parent, "class") ?? "").split(/\s+/);
+  const style = new Map<string, string>();
+  for (const part of (attr(parent, "style") ?? "").split(";")) {
+    const [key, value] = part.split(":").map((x) => x.trim().toLowerCase());
+    if (value && layoutValue(key, value)) style.set(key, value);
+  }
+  const space = style.get("white-space");
+  if (
+    space
+      ? space === "nowrap" || space === "pre"
+      : classes.some((c) =>
+          ["truncate", "whitespace-nowrap", "whitespace-pre"].includes(c),
+        )
+  )
+    return 1;
+  const clamp =
+    style.get("line-clamp") ??
+    style.get("-webkit-line-clamp") ??
+    classes.find((c) => /^line-clamp-[1-9]\d?$/.test(c))?.slice(11);
+  return clamp ? Number(clamp) : Infinity;
+}
+
 export async function plan(
   owner: Source,
   boundary: El,
@@ -278,10 +321,15 @@ export async function plan(
           dynamic = false;
         for (; i < nodes.length; i++) {
           const t = nodes[i];
-          if (t.type === 2) length += t.content.trim().length;
+          if (t.type === 2) length += Array.from(t.content).length;
           else if (t.type === 5) {
-            dynamic = true;
             const x = t.content.loc.source.trim();
+            const known = literalLength(x);
+            if (known !== undefined) {
+              length += known;
+              continue;
+            }
+            dynamic = true;
             access = access ? "-" : x;
             if (/^[\w$]+(?:\??\.[\w$]+)*$/.test(x)) field = x.split(".").pop()!;
           } else break;
@@ -292,18 +340,31 @@ export async function plan(
           ? Number(attr(parent, "skeleton-lines")) || undefined
           : undefined;
         const typed =
-          dynamic &&
-          !length &&
-          !lines &&
-          !(parent && attr(parent, "skeleton-width"))
+          dynamic && !lines && !(parent && attr(parent, "skeleton-width"))
             ? (await facts(f, access, parent))?.literalWidth
             : undefined;
+        if (typed === 0 && !length) continue;
         const { widths, ruleId } = estimateText(
           field,
           !!parent && /^h[1-6]$/.test(parent.tag),
           lines,
-          typed ? typed + "ch" : !dynamic && !lines ? length + "ch" : undefined,
+          typed
+            ? typed + length + "ch"
+            : !dynamic && !lines
+              ? length + "ch"
+              : undefined,
         );
+        const limit = parent && !lines ? lineLimit(parent) : Infinity;
+        if (
+          !lines &&
+          dynamic &&
+          !typed &&
+          length &&
+          widths.length === 1 &&
+          widths[0].endsWith("ch")
+        )
+          widths[0] = parseFloat(widths[0]) + length + "ch";
+        if (widths.length > limit) widths.length = limit;
         for (const [j, w] of widths.entries()) {
           if (remaining < weight * (j ? 2 : 1)) {
             report(f, n.loc, "OSS005", "Reduce skeleton-lines.");
@@ -320,6 +381,7 @@ export async function plan(
           // A percentage alone has no intrinsic width in an empty flex item.
           if (
             dynamic &&
+            limit === Infinity &&
             widths.length === 1 &&
             w.endsWith("%") &&
             !(
@@ -843,6 +905,7 @@ export async function plan(
       /^[1-9]\d{0,3}$/.test(a("span") ?? "")
     )
       node.attrs.span = a("span")!;
+    if (/^(rtl|ltr|auto)$/.test(a("dir") ?? "")) node.attrs.dir = a("dir")!;
     for (const k of ["colspan", "rowspan"])
       if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
         node.attrs[k] = a(k)!;

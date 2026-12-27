@@ -425,6 +425,14 @@ it("recovers inferred width after an initially missing type file appears", async
   const width = async () =>
     (await compile()).roots[0].children[0].children[0].style.width;
   expect(await width()).toBe("60%");
+  // Changing only the template reuses negative resolutions. Every new
+  // plan must still subscribe to the missing type before it is created.
+  const source = readFileSync(root + "/Card.vue", "utf8");
+  for (let i = 0; i < 3; i++) {
+    put("Card.vue", source.replace("<p>", `<p class="rev${i}">`));
+    server.invalidate(root + "/Card.vue");
+    expect(await width()).toBe("60%");
+  }
   put("data.ts", 'export type Data={label:"Ready"}');
   expect(server.invalidate(root + "/data.ts").size).toBe(1);
   expect(await width()).toBe("5ch");
@@ -620,4 +628,31 @@ it("tracks the origin of a scoped Field without evaluating useForm or the slot",
     ),
   ).not.toContain("field-row");
   graph.dispose();
+});
+
+it("T03 separates identical boundaries when a loop shadows setup type facts", async () => {
+  const { server, root, put, page } = fixture();
+  const row = '<p v-skeleton="busy">{{label}}</p>';
+  put(
+    "Page.vue",
+    `<script setup lang="ts">const busy=true;const label="Ready" as const;const rows=["long"]</script><template>${row}<section v-for="label in rows">${row}</section>${row}</template>`,
+  );
+  const owner = await server.get(page);
+  const ids = owner.boundaries.map((n) => server.id(page, n));
+  const widths = [];
+  for (const [i, id] of ids.entries()) {
+    const { tree } = await server.compile(
+      page,
+      i,
+      id,
+      false,
+      async () => undefined,
+      () => {},
+    );
+    widths.push(tree.roots[0].children[0].style.width);
+  }
+  expect(widths).toEqual(["5ch", "60%", "5ch"]);
+  expect(ids[0]).toBe(ids[2]);
+  expect(ids[0]).not.toBe(ids[1]);
+  server.dispose();
 });

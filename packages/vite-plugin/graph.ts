@@ -198,14 +198,25 @@ export class Graph {
       !rel.split("/").includes("node_modules")
     );
   };
+  // Equal markup can refer to different bindings in a loop or scoped slot.
+  // Keep the original key for unscoped boundaries and avoid source offsets.
+  private lexicalScopes = new WeakMap<El, string>();
   id(file: string, n: El) {
-    return hash(this.rel(file) + "#" + n.loc.source);
+    return hash(
+      this.rel(file) + "#" + n.loc.source + (this.lexicalScopes.get(n) ?? ""),
+    );
   }
   private parse(file: string, code: string) {
     const start = performance.now();
     this.stats.parsed++;
     try {
-      return read(file, code, this.config, this.redirected);
+      const source = read(file, code, this.config, this.redirected);
+      for (const boundary of source.boundaries) {
+        const locals = source.localsAt.get(boundary);
+        if (locals?.length)
+          this.lexicalScopes.set(boundary, "\0" + JSON.stringify(locals));
+      }
+      return source;
     } finally {
       this.timings.parse += performance.now() - start;
     }

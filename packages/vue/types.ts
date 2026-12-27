@@ -17,6 +17,9 @@ export function createProvider(root: string) {
   } catch {
     return;
   }
+  // Negative lookup candidates depend on the importing directory, specifier
+  // and compiler options. Keep paths only, never programs or type objects.
+  const candidates = new Map<string, string[]>();
   const scripts = new Map<string, string>();
 
   const versions = new Map<string, number>();
@@ -76,7 +79,10 @@ export function createProvider(root: string) {
     bump(key);
     scripts.delete(key);
     // TypeScript may otherwise reuse a negative module lookup from the program.
-    if (!file.endsWith(".vue")) service.cleanupSemanticCache();
+    if (!file.endsWith(".vue")) {
+      candidates.clear();
+      service.cleanupSemanticCache();
+    }
   }
   function facts(
     f: Source,
@@ -113,26 +119,47 @@ export function createProvider(root: string) {
         if (!target) {
           // Ask the same resolver for candidates, without putting absent
           // files in the public dependency list or watching external paths.
-          t.resolveModuleName(m.text, sf.fileName, options, {
-            fileExists(candidate) {
-              if (disk.fileExists(candidate)) return true;
-              const rel = path.relative(root, candidate);
-              if (
-                !path.isAbsolute(rel) &&
-                !rel.startsWith("..") &&
-                !rel.split(path.sep).includes("node_modules") &&
-                /\.[cm]?[jt]sx?$/.test(candidate) &&
-                !existsSync(candidate)
-              ) {
-                let parent = path.dirname(candidate);
-                while (!existsSync(parent) && parent !== path.dirname(parent))
-                  parent = path.dirname(parent);
-                if (allowed(parent)) watchMissing(candidate);
-              }
-              return false;
-            },
-            readFile: disk.readFile,
-          });
+          const lookup = path.dirname(sf.fileName) + "\0" + m.text;
+          let cached = candidates.get(lookup);
+          if (!cached) {
+            const paths = new Set<string>();
+            const parents = new Map<string, boolean>();
+            t.resolveModuleName(m.text, sf.fileName, options, {
+              fileExists(candidate) {
+                const rel = path.relative(root, candidate);
+                if (
+                  path.isAbsolute(rel) ||
+                  rel.startsWith("..") ||
+                  rel.split(path.sep).includes("node_modules")
+                )
+                  return false;
+                if (disk.fileExists(candidate)) return true;
+                if (
+                  /\.[cm]?[jt]sx?$/.test(candidate) &&
+                  !existsSync(candidate)
+                ) {
+                  const dir = path.dirname(candidate);
+                  if (!parents.has(dir)) {
+                    let parent = dir;
+                    while (
+                      !existsSync(parent) &&
+                      parent !== path.dirname(parent)
+                    )
+                      parent = path.dirname(parent);
+                    parents.set(dir, allowed(parent));
+                  }
+                  if (parents.get(dir)) paths.add(candidate);
+                }
+                return false;
+              },
+              readFile: disk.readFile,
+            });
+            cached = [...paths];
+            if (candidates.size >= 256)
+              candidates.delete(candidates.keys().next().value!);
+            candidates.set(lookup, cached);
+          }
+          cached.forEach(watchMissing);
         }
         if (
           target &&

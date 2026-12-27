@@ -470,3 +470,40 @@ it("keeps static scoped slot structure and excludes unknown alternatives without
   expect(code.indexOf("row-shape")).toBeLessThan(code.indexOf("fine"));
   expect(code).not.toMatch(/secret|getRow|denied|not-a-boolean/);
 });
+
+it("T05-4 keeps empty boxes without synthetic content and never evaluates unknowns", async () => {
+  const { tree, code } = await compile(
+    sfc(
+      '<p style="height:16px">{{null}}{{ "" }}</p><p>{{false}}</p><p>{{ secret() }}</p><p>{{ "zQ7dE9" }}</p>',
+    ),
+  );
+  expect(tree.roots[0].style.height).toBe("16px");
+  expect(tree.roots.map((x) => x.children.length)).toEqual([0, 1, 1, 1]);
+  expect(tree.roots[1].children[0].style.width).toBe("5ch");
+  expect(tree.roots[3].children[0].style.width).toBe("6ch");
+  expect(code).not.toMatch(/zQ7dE9|secret/);
+});
+it("T05-2 includes the static prefix without disclosing it", async () => {
+  const { code } = await compile(sfc("<p>Code: {{ row.email }}</p>"));
+  expect(code).toContain("30ch");
+  expect(code).not.toContain("Code:");
+});
+it("T05-1/3 retains bounded typography and obeys single line and clamp", async () => {
+  const { tree } = await compile(
+    sfc(
+      '<p dir="rtl" style="font-size:20px;line-height:1.5;text-align:end;white-space:nowrap;letter-spacing:1px">{{description}}</p><p class="line-clamp-2">{{description}}</p><p class="truncate">{{description}}</p><p style="font-size:url(/trap);direction:evil">{{x}}</p>',
+    ),
+  );
+  expect(tree.roots[0].attrs.dir).toBe("rtl");
+  expect(tree.roots[0].style).toMatchObject({
+    "font-size": "20px",
+    "line-height": "1.5",
+    "text-align": "end",
+    "white-space": "nowrap",
+    "letter-spacing": "1px",
+  });
+  expect(
+    tree.roots.map((x) => x.children.filter((c) => c.kind === "text").length),
+  ).toEqual([1, 2, 1, 1]);
+  expect(tree.roots[3].style).toEqual({});
+});
