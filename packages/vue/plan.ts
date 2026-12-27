@@ -1,7 +1,8 @@
+import { modalState } from "./modal.js";
 import { layoutValue } from "./layout.js";
 import { literal, nestedCounts, type Collection } from "./array-facts.js";
 import { columnCount } from "./collection.js";
-import { conditionValue, forward } from "./visibility.js";
+import { conditionValue, forward, presentSlot } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
@@ -60,6 +61,10 @@ type Context = {
     from: string,
     name: string,
   ) => Promise<{ value: Collection; file: string } | undefined>;
+  supportsPackage?: (
+    name: "vue-final-modal" | "@tanstack/vue-form",
+    from: string,
+  ) => Promise<boolean>;
   resolveModule?: (spec: string, file: string) => Promise<string | undefined>;
   resolve: (
     id: string,
@@ -90,6 +95,11 @@ export async function plan(
   const environments = new WeakMap<
     Slots,
     NonNullable<ReturnType<typeof forward>>
+  >();
+  const instances = new WeakMap<Slots, El>();
+  const layout = new WeakMap<
+    Slots,
+    NonNullable<ReturnType<Source["layoutFacts"]>>
   >();
   const counts = new WeakMap<Slots, Map<string, number>>();
   const supplied = new WeakMap<Slots, Record<string, SkeletonNode[]>>();
@@ -386,6 +396,14 @@ export async function plan(
       )
         continue;
       try {
+        const contextual = layout.get(slots)?.(
+          prop.exp.loc.source,
+          f.localsAt.get(n) ?? [],
+        );
+        if (contextual) {
+          classes.push(contextual);
+          continue;
+        }
         const value = parseExpression(prop.exp.loc.source);
         for (const part of value.type === "ArrayExpression"
           ? value.elements
@@ -614,6 +632,15 @@ export async function plan(
       const binding = slots.get(a("name") ?? "default") ?? slots.get("*");
       if (
         binding?.dynamic ||
+        (binding?.scoped &&
+          !n.props.some(
+            (p) =>
+              p.type === 7 &&
+              p.name === "bind" &&
+              p.arg?.type === 4 &&
+              p.arg.isStatic &&
+              p.arg.content !== "name",
+          )) ||
         n.props.some(
           (p) =>
             p.type === 7 &&
@@ -623,7 +650,7 @@ export async function plan(
       ) {
         warn(
           "OSS004",
-          "Dynamic or scoped slot. Use a static named slot without parameters.",
+          "Unresolved slot. Use a static name and explicit slot bindings.",
         );
         return block("dynamic-slot", true);
       }
@@ -668,6 +695,81 @@ export async function plan(
       ) {
         return children(f, n.children, weight);
       }
+      const field = /^([$\w]+)\.Field$/.exec(key);
+      if (
+        field &&
+        !f.localsAt.get(n)?.includes(field[1]) &&
+        f.isForm(field[1]) &&
+        (await ctx.supportsPackage?.("@tanstack/vue-form", f.file))
+      ) {
+        const content = bindings(f, n, slots);
+        const binding = content.get("default");
+        const slot = directive(n, "slot");
+        if (
+          binding &&
+          !binding.dynamic &&
+          content.size === 1 &&
+          slot?.type === 7 &&
+          !slot.arg
+        )
+          return children(f, binding.nodes, weight, n);
+      }
+      if (
+        origin?.source === "vue-final-modal" &&
+        origin.exportName === "VueFinalModal" &&
+        (await ctx.supportsPackage?.("vue-final-modal", f.file))
+      ) {
+        const open = modalState(f, n, f !== owner);
+        if (open === false) return [];
+        if (open !== true) {
+          warn(
+            "OSS004",
+            "Modal visibility is unknown. Keep the open condition outside the loading boundary.",
+          );
+          return block("conditional-fallback", true);
+        }
+        // Render the inert content in document flow. No backdrop, portal,
+        // dialog semantics, listeners or slot function calls.
+        const content = bindings(f, n, slots).get("default");
+        if (
+          !content ||
+          content.dynamic ||
+          content.nodes.some(
+            (c) => c.type === 1 && c.tag === "template" && directive(c, "slot"),
+          )
+        )
+          return block("unknown", true);
+        node.tag = "div";
+        node.classes = ["ossify-modal-panel"];
+        node.style = { "margin-inline": "auto" };
+        const instance = instances.get(slots);
+        const resolveClass = instance && f.layoutFacts(instance);
+        if (resolveClass) layout.set(slots, resolveClass);
+        const contentClass = n.props.find(
+          (p) =>
+            p.type === 7 &&
+            p.name === "bind" &&
+            p.arg?.loc.source === "content-class",
+        );
+        const resolved =
+          contentClass?.type === 7 && contentClass.exp
+            ? resolveClass?.(
+                contentClass.exp.loc.source,
+                f.localsAt.get(n) ?? [],
+              )
+            : a("content-class");
+        if (resolved)
+          node.classes.push(
+            ...resolved
+              .split(/\s+/)
+              .filter((x) => x && !c.excludeClasses?.includes(x)),
+          );
+        node.ruleId = "modal-panel";
+        node.evidence = "adapter";
+        remaining -= weight;
+        node.children = await children(f, content.nodes, weight, n);
+        return [node];
+      }
       let child: Source | undefined;
       if (origin) {
         try {
@@ -701,10 +803,14 @@ export async function plan(
       stack.add(child.file);
       const outer = slots;
       slots = bindings(f, n, outer);
+      instances.set(slots, n);
       const lengths = nestedCounts(f, n, child);
       if (lengths?.size) counts.set(slots, lengths);
       const props = forward(n, f, child, environments.get(outer));
-      if (props) environments.set(slots, props);
+      const env = props ?? new Map<string, typeof presentSlot>();
+      for (const [name, binding] of slots)
+        if (!binding.dynamic) env.set("$slots." + name, presentSlot);
+      if (env.size) environments.set(slots, env);
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
       if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);

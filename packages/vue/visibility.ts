@@ -2,7 +2,8 @@ import { parseExpression } from "@babel/parser";
 import type { Node, Program } from "@babel/types";
 import type { El, Source } from "./source.js";
 
-type Scalar = boolean | number | string | null;
+export const presentSlot = Symbol("present slot");
+type Scalar = boolean | number | string | null | typeof presentSlot;
 type Facts = ReadonlyMap<string, Scalar>;
 const identifier = /^[$A-Z_a-z][$\w]*$/;
 const unknown = undefined;
@@ -16,11 +17,14 @@ function evaluate(
   truth: boolean,
 ) {
   if (text.length > 4096) return unknown;
-  const lookup = (key: string) =>
-    locals?.includes(key.split(".")[0]) ? unknown : facts?.get(key);
+  const lookup = (key: string, booleanOnly: boolean) => {
+    if (locals?.includes(key.split(".")[0])) return;
+    const value = facts?.get(key);
+    return value === presentSlot ? (booleanOnly ? true : unknown) : value;
+  };
   if (text === "true" || text === "false") return text === "true";
   if (text === "null") return null;
-  if (identifier.test(text)) return lookup(text);
+  if (identifier.test(text)) return lookup(text, truth);
   function visit(node: Node, asTruth: boolean, depth = 0): Scalar | undefined {
     if (depth > 32) return unknown;
     const read = (n: Node, t = false) => visit(n, t, depth + 1);
@@ -32,14 +36,14 @@ function evaluate(
       case "StringLiteral":
         return node.value;
       case "Identifier":
-        return lookup(node.name);
+        return lookup(node.name, asTruth);
       case "MemberExpression":
         if (
           !node.computed &&
           node.object.type === "Identifier" &&
           node.property.type === "Identifier"
         )
-          return lookup(node.object.name + "." + node.property.name);
+          return lookup(node.object.name + "." + node.property.name, asTruth);
         break;
       case "UnaryExpression":
         if (node.operator === "!") {
@@ -112,6 +116,13 @@ export function propKeys(program?: Program) {
   if (hidden.has("defineProps")) return declared;
   function record(call: Node | null | undefined, owner?: string) {
     if (
+      call?.type === "CallExpression" &&
+      call.callee.type === "Identifier" &&
+      call.callee.name === "withDefaults" &&
+      !hidden.has("withDefaults")
+    )
+      call = call.arguments[0];
+    if (
       call?.type !== "CallExpression" ||
       call.callee.type !== "Identifier" ||
       call.callee.name !== "defineProps"
@@ -140,15 +151,29 @@ export function propKeys(program?: Program) {
       call.typeArguments?.type === "TSTypeParameterInstantiation"
         ? call.typeArguments.params[0]
         : undefined;
-    if (shape?.type === "TSTypeLiteral")
-      for (const p of shape.members) {
-        if (
-          p.type === "TSPropertySignature" &&
-          !p.computed &&
-          p.key.type === "Identifier"
+    const typeName =
+      shape?.type === "TSTypeReference" && shape.typeName.type === "Identifier"
+        ? shape.typeName.name
+        : undefined;
+    const iface = typeName
+      ? program?.body.find(
+          (n) => n.type === "TSInterfaceDeclaration" && n.id.name === typeName,
         )
-          add(p.key.name);
-      }
+      : undefined;
+    const fields =
+      shape?.type === "TSTypeLiteral"
+        ? shape.members
+        : iface?.type === "TSInterfaceDeclaration"
+          ? iface.body.body
+          : [];
+    for (const p of fields) {
+      if (
+        p.type === "TSPropertySignature" &&
+        !p.computed &&
+        p.key.type === "Identifier"
+      )
+        add(p.key.name);
+    }
   }
   for (const n of program.body) {
     if (n.type === "ExpressionStatement") record(n.expression);
@@ -181,7 +206,17 @@ export function forward(
     const name = key.replace(/-([a-z])/g, (_, x: string) => x.toUpperCase());
     if (seen.has(name)) return;
     seen.add(name);
-    if (p.type !== 7 || p.exp?.type !== 4) continue;
+    if (p.type === 6) {
+      const v = p.value?.content;
+      if (
+        v &&
+        v !== key &&
+        v !== name.replace(/[A-Z]/g, (x) => "-" + x.toLowerCase())
+      )
+        for (const path of child.propKeys.get(name) ?? []) facts.set(path, v);
+      continue;
+    }
+    if (p.exp?.type !== 4) continue;
     const expression = p.exp.content.trim();
     if (!outer && !/^(true|false|null|[0-9]+|'.*'|".*")$/.test(expression))
       continue;

@@ -238,6 +238,8 @@ const reasons: Record<string, string> = {
   "repeat-estimate":
     "Use the configured fallback count within the remaining repeat budget.",
   "component-rule": "Use the configured component shape and dimensions.",
+  "modal-panel":
+    "Project the proven open modal content as an inert in-flow panel.",
   "adapter-component": "Use the matching UI adapter rule.",
   "replaced-selector":
     "Tag-specific styles may be lost on the inert replacement.",

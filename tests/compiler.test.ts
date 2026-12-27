@@ -454,3 +454,19 @@ it("keeps safe inline tracks without resources, active effects or global positio
   });
   expect(code).not.toMatch(/trap|spin|secret|fixed|animation/);
 });
+it("keeps static scoped slot structure and excludes unknown alternatives without invoking expressions", async () => {
+  const { code } = await compile(
+    sfc(
+      `<Shelf><template #footer><small class="fine"/></template><template #entry="{row}"><p class="row-shape">{{row.secret}}</p><div v-if="row.visible" class="denied"/></template></Shelf>`,
+      'import Shelf from "./Shelf.vue"',
+    ),
+    {
+      "./Shelf.vue": sfc(
+        `<section><slot name="entry" :row="getRow()"/><slot name="footer"/><div v-if="$slots.footer === true" class="not-a-boolean"/></section>`,
+      ),
+    },
+  );
+  expect(code).toContain("row-shape");
+  expect(code.indexOf("row-shape")).toBeLessThan(code.indexOf("fine"));
+  expect(code).not.toMatch(/secret|getRow|denied|not-a-boolean/);
+});

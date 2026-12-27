@@ -463,6 +463,30 @@ export class Graph {
             relative: this.rel,
             warn: (m) => warnings.push(m),
             resolveModule: resolve,
+            supportsPackage: async (name, from) => {
+              const resolved = await resolve(name, from);
+              if (!resolved) return false;
+              const file = normalizePath(resolved.split("?")[0]);
+              const [entry, version] =
+                name === "vue-final-modal"
+                  ? ["dist/index.es.mjs", "4.5.5"]
+                  : ["dist/esm/index.js", "0.40.4"];
+              if (!file.endsWith("/node_modules/" + name + "/" + entry))
+                return false;
+              const manifest = file.slice(0, -entry.length) + "package.json";
+              track(manifest);
+              try {
+                const pkg = JSON.parse(await readFile(manifest, "utf8"));
+                return (
+                  pkg.name === name &&
+                  pkg.version === version &&
+                  typeof pkg.module === "string" &&
+                  pkg.module.replace(/^\.\//, "") === entry
+                );
+              } catch {
+                return false;
+              }
+            },
             collection: async (spec, from, name) => {
               const resolved = await resolve(spec, from);
               if (
