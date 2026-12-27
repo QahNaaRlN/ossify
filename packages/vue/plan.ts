@@ -776,6 +776,17 @@ export async function plan(
       if (lostSelector)
         warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
       const result = block(shape ?? "inert");
+      // Percentage placeholders have no intrinsic width when a label
+      // shrink-wraps its contents. Only infer the default text field.
+      if (
+        tag === "input" &&
+        parent?.tag === "label" &&
+        !shape &&
+        !directive(n, "bind") &&
+        (a("type") ?? "text").toLowerCase() === "text" &&
+        !a("size")
+      )
+        node.classes.push("ossify-input");
       if (expanded && tag === "button" && !shape)
         node.classes.push("ossify-repeat-control");
       if (lostSelector && node.evidence === "static") {

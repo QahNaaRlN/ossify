@@ -12,13 +12,19 @@ import ossify from "../../dist/vite-plugin/index.js";
 import { inspect, paired, mutations } from "./signals.mjs";
 import { measure, startTransition, compareMasks } from "./measure.mjs";
 const datasets = JSON.parse(readFileSync("docs/v2/datasets.json", "utf8"));
-const pool = process.argv.includes("--holdout")
-  ? "holdout"
-  : process.argv.includes("--validation")
-    ? "validation"
-    : "development";
+const pool = process.argv.includes("--regression")
+  ? "regression"
+  : process.argv.includes("--holdout")
+    ? "holdout"
+    : process.argv.includes("--validation")
+      ? "validation"
+      : "development";
 const input =
-  pool === "holdout" ? process.env.OSSIFY_HOLDOUT : "tests/v2/validation";
+  pool === "regression"
+    ? process.env.OSSIFY_REGRESSION
+    : pool === "holdout"
+      ? process.env.OSSIFY_HOLDOUT
+      : "tests/v2/validation";
 const basic = pool === "development";
 const dir = "artifacts/v2" + (basic ? "" : "/" + pool);
 mkdirSync(dir, { recursive: true });
@@ -79,7 +85,7 @@ writeFileSync(
 );
 if (!basic) {
   const files = Object.keys(datasets[pool]);
-  assert(input, "OSSIFY_HOLDOUT must point to the sealed sources");
+  assert(input, "Missing source directory for " + pool);
   let imports = '<script setup>defineProps(["loading","example"])\n';
   let template = "<template>";
   for (const [i, f] of files.entries()) {
