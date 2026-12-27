@@ -274,6 +274,9 @@ export const css = (motion: string) => `
 :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
 :where(.ossify-conditional){display:block;height:auto;min-height:1em}
 :where(.ossify-conditional):empty::before{content:"";display:block;height:1em;flex:none}
+:where(.ossify-envelope){height:100%;min-height:0;overflow:hidden}
+:where(.ossify-envelope):empty::before{max-height:100%}
+:where([data-ossify] :has(> .ossify-line)){max-inline-size:100%}
 :where(.ossify-input){width:20ch;height:calc(1lh + 6px)}
 :where(.ossify-button){height:auto;width:auto}
 :where(.ossify-button)::before{content:"";display:block;width:7ch;max-width:100%;height:1lh}

@@ -13,6 +13,10 @@ export function writeReport(dir, qa) {
           throw Error(path);
       }
   }
+  const title = qa.title
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
   const json = JSON.stringify(qa, null, 2);
   save("report.json", json);
   for (const file of ["ui.js", "LICENSE-ui.txt"])
@@ -20,7 +24,7 @@ export function writeReport(dir, qa) {
   save(
     "index.html",
     `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
- <title>Ossify · E1</title><script src="ui.js"></script>
+ <title>${title}</title><script src="ui.js"></script>
  <style>
  body{background:#f6f7f6;color:#152e2d;font:16px/1.5 system-ui;max-width:1250px;margin:auto;padding:3%;overflow-wrap:anywhere}
  h1{font-size:clamp(25px,4vw,40px);margin:0}

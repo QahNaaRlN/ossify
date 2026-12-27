@@ -2,7 +2,7 @@ import { modalState } from "./modal.js";
 import { layoutValue } from "./layout.js";
 import { literal, nestedCounts, type Collection } from "./array-facts.js";
 import { columnCount } from "./collection.js";
-import { conditionValue, forward, presentSlot } from "./visibility.js";
+import { conditionValue, derive, forward, presentSlot } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
@@ -139,6 +139,7 @@ export async function plan(
     Slots,
     NonNullable<ReturnType<typeof forward>>
   >();
+  let ownerFacts: ReturnType<typeof derive> | undefined;
   const instances = new WeakMap<Slots, El>();
   const layout = new WeakMap<
     Slots,
@@ -204,6 +205,110 @@ export async function plan(
       ruleId: "static",
       evidence: "static",
     };
+  }
+
+  // Only intersect public geometry. Never lower the children of a hidden arm.
+  async function fillsParent(f: Source) {
+    const visible = (source: Source) =>
+      source.root!.children.filter(
+        (n) => n.type !== 3 && !(n.type === 2 && !n.content.trim()),
+      );
+    const arms = visible(f);
+    if (arms.length < 2 || arms.length > remaining || arms.length > 32)
+      return false;
+    const native = (n: El) =>
+      [
+        "div",
+        "section",
+        "article",
+        "main",
+        "aside",
+        "header",
+        "footer",
+        "nav",
+      ].includes(n.tag);
+    const unsafe = (n: El) =>
+      n.props.some(
+        (p) =>
+          p.type === 7 &&
+          !(
+            ["if", "else", "else-if", "on"].includes(p.name) ||
+            (p.name === "bind" &&
+              p.arg?.type === 4 &&
+              p.arg.isStatic &&
+              !["class", "style", "hidden", "is"].includes(p.arg.content))
+          ),
+      ) || attr(n, "hidden") !== undefined;
+    const full = (n: El) => {
+      const classes = (attr(n, "class") ?? "").split(/\s+/);
+      const style = attr(n, "style")?.trim();
+      if (
+        classes.some(
+          (x) =>
+            x !== "h-full" &&
+            x !== "min-h-0" &&
+            /(?:^|:)(?:!?(?:(?:max-|min-)?h-|size-|hidden$|absolute$|fixed$|m[tyb]?-)|\[)/.test(
+              x,
+            ),
+        )
+      )
+        return false;
+      if (style) return /^height\s*:\s*100%\s*;?$/i.test(style);
+      return (
+        classes.includes("h-full") && !c.excludeClasses?.includes("h-full")
+      );
+    };
+    const imports = [];
+    for (const [i, n] of arms.entries()) {
+      if (
+        n.type !== 1 ||
+        !directive(n, !i ? "if" : i === arms.length - 1 ? "else" : "else-if") ||
+        unsafe(n)
+      )
+        return false;
+      if (native(n)) {
+        if (!full(n)) return false;
+        continue;
+      }
+      const key = pascal(n.tag);
+      const origin = f.origins.get(n.tag) ?? f.origins.get(key);
+      if (
+        !origin ||
+        !/^\.{1,2}\//.test(origin.source) ||
+        !origin.source.endsWith(".vue") ||
+        f.shadowed.has(n) ||
+        f.localsAt.get(n)?.some((x) => x === key || x === n.tag) ||
+        attr(n, "class") !== undefined ||
+        attr(n, "style") !== undefined ||
+        stack.size >= c.maxDepth
+      )
+        return false;
+      imports.push(origin);
+    }
+    if (imports.length === arms.length) return false;
+    for (const origin of imports) {
+      let source;
+      try {
+        source = await ctx.resolve(origin.source, f.file, origin.exportName);
+      } catch (e) {
+        if (e instanceof Error && e.message.startsWith("OSS009 ")) return false;
+        throw e;
+      }
+      if (!source?.root || stack.has(source.file)) return false;
+      deps.add(relative(source.file));
+      const nodes = visible(source),
+        root = nodes[0];
+      if (
+        nodes.length !== 1 ||
+        root.type !== 1 ||
+        !native(root) ||
+        unsafe(root) ||
+        directive(root, "if") ||
+        !full(root)
+      )
+        return false;
+    }
+    return true;
   }
   function readsData(f: Source, n: El, path: string): boolean {
     const list = f.listChecks.get(path);
@@ -999,14 +1104,30 @@ export async function plan(
       instances.set(slots, n);
       const lengths = nestedCounts(f, n, child);
       if (lengths?.size) counts.set(slots, lengths);
-      const props = forward(n, f, child, environments.get(outer));
-      const env = props ?? new Map<string, typeof presentSlot>();
+      const props = forward(
+        n,
+        f,
+        child,
+        environments.get(outer) ??
+          (f === owner ? (ownerFacts ??= derive(owner)) : undefined),
+      );
+      const env = derive(child, props);
       for (const [name, binding] of slots)
         if (!binding.dynamic) env.set("$slots." + name, presentSlot);
       if (env.size) environments.set(slots, env);
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
       if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);
+      if (
+        n === boundary &&
+        !roots.length &&
+        skippedCondition &&
+        (await fillsParent(child))
+      ) {
+        const shell = base(f, n.loc, "span");
+        shell.classes.push("ossify-envelope");
+        roots.push(shell);
+      }
       if (roots.length)
         references.set(roots[0], {
           node,

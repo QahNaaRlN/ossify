@@ -37,8 +37,12 @@ put("Opaque.js", 'export default {setup(){throw Error("unexpected mount")}}');
 put("Control.vue", view(true));
 put("Subject.vue", view(false));
 put(
+  "Panel.vue",
+  '<template><article v-if="unknown" style="height:100%">private-marker</article><div v-else class="h-full"/></template>',
+);
+put(
   "App.vue",
-  '<script setup>import Control from "./Control.vue";import Subject from "./Subject.vue";import Opaque from "./Opaque.js";const busy=true</script><template><div><Control/><Subject/><table v-skeleton="busy"><tbody><tr><td>A</td><Opaque class="unknown-cell"/><td>B</td></tr><Opaque class="unknown-row"/></tbody></table></div></template>',
+  '<script setup>import Panel from "./Panel.vue";import Control from "./Control.vue";import Subject from "./Subject.vue";import Opaque from "./Opaque.js";const busy=true</script><template><div><section id="host"><Panel v-skeleton="busy"/></section><Control/><Subject/><table v-skeleton="busy"><tbody><tr><td>A</td><Opaque class="unknown-cell"/><td>B</td></tr><Opaque class="unknown-row"/></tbody></table></div></template>',
 );
 const entry =
   'import App from "./App.vue";import {createSSRApp} from "vue";globalThis.calls={control:0,plugin:0};const app=createSSRApp(App);';
@@ -82,7 +86,7 @@ await build(client.options);
 const plans = (x) =>
   x.plugin.api.plans().sort((a, b) => a.id.localeCompare(b.id));
 const ir = plans(server);
-assert.equal(ir.length, 2 * n + 1);
+assert.equal(ir.length, 2 * n + 2);
 assert.deepEqual(plans(client), ir);
 assert(!/private-marker|fail\(|choices\[/.test(JSON.stringify(ir)));
 put(
@@ -119,6 +123,38 @@ try {
     await page.locator("tbody > tr:nth-child(2) > td.unknown-row").count(),
     1,
   );
+  for (const width of [120, 480])
+    for (const height of [8, 240, 860, "auto"]) {
+      const actual = await page.locator("#host").evaluate(
+        (host, [w, h]) => {
+          host.style.cssText =
+            "width:" + w + "px;height:" + (h === "auto" ? h : h + "px");
+          const box = host.querySelector(".ossify-envelope");
+          return [box.offsetHeight, host.scrollWidth, host.scrollHeight];
+        },
+        [width, height],
+      );
+      const expected = height === "auto" ? 16 : height;
+      assert.deepEqual(actual, [expected, width, expected]);
+    }
+  // Check inner clipping even when an outer panel hides overflow.
+  for (const width of [239, 480]) {
+    const rect = await page.evaluate((w) => {
+      const column = document.createElement("div");
+      column.style.cssText =
+        "display:flex;flex-direction:column;align-items:flex-start;width:" +
+        w +
+        "px";
+      column.setAttribute("data-ossify", "");
+      column.innerHTML =
+        '<h2><span class="ossify-line ossify-fill" style="width:348px"></span><span><span class="ossify-line ossify-fill" style="width:60%"></span></span></h2>';
+      document.body.append(column);
+      const size = column.querySelector("span").offsetWidth;
+      column.remove();
+      return size;
+    }, width);
+    assert.equal(rect, Math.min(width, 348));
+  }
   const result = await page.evaluate(async () => {
     const get = () => [
       ...document.querySelectorAll(".plugin > div[data-ossify]"),
