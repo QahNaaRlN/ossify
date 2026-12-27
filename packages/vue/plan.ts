@@ -1,3 +1,4 @@
+import { conditionValue, forward } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
@@ -30,34 +31,6 @@ const replaced = new Set(
     " ",
   ),
 );
-// Fold only scalar literals. Never resolve identifiers, access properties or call code.
-function conditionValue(condition?: string) {
-  if (!condition || (!condition.includes("===") && !condition.includes("!==")))
-    return condition;
-  try {
-    const e = parseExpression(condition);
-    if (
-      e.type === "BinaryExpression" &&
-      (e.operator === "===" || e.operator === "!==")
-    ) {
-      const scalar = (v: typeof e.left | typeof e.right) =>
-        v.type === "StringLiteral" ||
-        v.type === "NumericLiteral" ||
-        v.type === "BooleanLiteral"
-          ? v.value
-          : v.type === "NullLiteral"
-            ? null
-            : undefined;
-      const left = scalar(e.left),
-        right = scalar(e.right);
-      if (left !== undefined && right !== undefined)
-        return String((left === right) === (e.operator === "==="));
-    }
-  } catch {
-    /* Leave unknown branches to the conservative handler. */
-  }
-  return condition;
-}
 function staticTarget(n: El) {
   let target = attr(n, "is");
   for (const p of n.props) {
@@ -106,8 +79,36 @@ export async function plan(
   let estimatedDepth = 0;
   let skippedCondition = false;
   let slots: Slots = new Map();
+  const environments = new WeakMap<
+    Slots,
+    NonNullable<ReturnType<typeof forward>>
+  >();
   const supplied = new WeakMap<Slots, Record<string, SkeletonNode[]>>();
   const query = owner.inferred.get(boundary);
+  const waiting = query ? undefined : expr(boundary, "skeleton");
+  function visibility(f: Source, n: El, directiveName: string) {
+    const text = expr(n, directiveName);
+    if (!text) return;
+    const locals = f.localsAt.get(n);
+    const value = conditionValue(text, environments.get(slots), locals);
+    if (
+      value === "true" ||
+      value === "false" ||
+      !waiting ||
+      f !== owner ||
+      locals?.length
+    )
+      return value;
+    // In the target state only the entire explicit predicate is falsy.
+    // Never distribute that fact over operands, unrelated scopes or props.
+    if (text === waiting) return "false";
+    if (
+      text === "!(" + waiting + ")" ||
+      (/^[$A-Z_a-z][$\w]*$/.test(waiting) && text === "!" + waiting)
+    )
+      return "true";
+    return value;
+  }
   async function facts(f: Source, path: string, parent?: El) {
     if (parent && f.localsAt.get(parent)?.includes(path.split(".")[0])) return;
     if (!ctx.facts || !path || !/^[$\w]+(?:\??\.[$\w]+)*$/.test(path)) return;
@@ -219,9 +220,7 @@ export async function plan(
       }
       if (n.type === 1) {
         const alternative = !!(directive(n, "else") || directive(n, "else-if"));
-        const condition = conditionValue(
-          expr(n, alternative ? "else-if" : "if"),
-        );
+        const condition = visibility(f, n, alternative ? "else-if" : "if");
         // Only a direct predecessor requiring !data is disjoint from data.
         const dataAlternative =
           alternative &&
@@ -352,7 +351,7 @@ export async function plan(
       return [];
     if (n !== boundary) {
       for (const type of ["if", "show"]) {
-        const condition = conditionValue(expr(n, type));
+        const condition = visibility(f, n, type);
         if (type === "if" && condition && readsData(f, n, condition)) continue;
         if (condition === "false") return [];
         if (condition && condition !== "true") {
@@ -679,6 +678,8 @@ export async function plan(
       stack.add(child.file);
       const outer = slots;
       slots = bindings(f, n, outer);
+      const props = forward(n, f, child, environments.get(outer));
+      if (props) environments.set(slots, props);
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
       if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);

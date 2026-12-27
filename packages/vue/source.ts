@@ -1,3 +1,4 @@
+import { propKeys } from "./visibility.js";
 import {
   infer,
   type Consumer,
@@ -352,11 +353,15 @@ export function read(
       : { inferred: new Map<El, Inferred>(), skipped: [] as Skip[] };
   boundaries.push(...inferred.keys());
   boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
+  let props: ReturnType<typeof propKeys> | undefined;
   let paths: ReturnType<typeof dataPaths> | undefined,
     checks: ReturnType<typeof listChecks> | undefined;
   return {
     file,
     origins,
+    get propKeys() {
+      return (props ??= propKeys(d.script ? undefined : program));
+    },
     get dataPaths() {
       return (paths ??= dataPaths(program));
     },
