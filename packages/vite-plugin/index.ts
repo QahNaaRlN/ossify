@@ -113,6 +113,7 @@ export default function ossify(options: Options = {}): Plugin & {
   // Only share exact importer/specifier pairs within one production environment.
   // Watch mode must re-run the resolver when aliases or files change.
   let shareImports = false;
+  let sourceMaps = true;
   let imports = new WeakMap<object, Map<string, Promise<string | undefined>>>();
   // A plan already belongs to one environment and one SSR/client target.
   // Weak keys release the generated virtual module with its plan.
@@ -239,6 +240,7 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     configResolved(c) {
       dev = c.command === "serve";
+      sourceMaps = dev || c.build.sourcemap !== false;
       shareImports = !dev && !c.build.watch;
       imports = new WeakMap();
       profilePath = process.env.OSSIFY_PROFILE;
@@ -515,11 +517,13 @@ export default function ossify(options: Options = {}): Plugin & {
         }
         const output = {
           code: out.toString(),
-          map: out.generateMap({
-            source: file,
-            hires: true,
-            includeContent: true,
-          }),
+          map: sourceMaps
+            ? out.generateMap({
+                source: file,
+                hires: true,
+                includeContent: true,
+              })
+            : null,
         };
         graph.timings.serialize += performance.now() - start;
         return output;
