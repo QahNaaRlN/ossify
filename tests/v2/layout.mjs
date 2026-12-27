@@ -40,11 +40,30 @@ window.toggle=()=>busy.value=!busy.value
    <colgroup><col span="2" style="width:25%"><col></colgroup>
    <tbody><tr><td class="left"></td><td class="right" colspan="2"></td></tr></tbody>
   </table>
+  <ul class="chain"><li></li><li></li><li></li></ul>
+  <div class="matrix" style="grid-column:1 / -1;display:grid;grid-template-columns:subgrid"><div></div><div></div><div></div></div>
+  <div class="tiles" style="grid-column:1 / -1;display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:4px"><div></div><div></div></div>
+  <div class="tiles" style="grid-column:1 / -1;display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:4px"><div></div><div></div></div>
+  <section class="line" style="grid-column:1 / -1;display:flex;gap:8px"><div class="avatar" style="flex:0 0 42px;height:40px"></div><div class="copy" style="flex:1 1 0%;min-width:0;line-height:24px;white-space:nowrap">Short text</div></section>
+  <table class="spans" style="grid-column:1 / -1;table-layout:fixed;width:100%"><tbody><tr><td rowspan="2"></td><td colspan="2"></td></tr><tr><td></td><td></td></tr></tbody></table>
+  <div class="clipping"><div class="pin"></div></div>
+  <div class="carousel"><div></div><div></div><div></div></div>
+  <div class="stick"><div></div></div>
  </article>
  <footer>End</footer>
 </template>
 <style>body{margin:0}*{animation:none!important;transition:none!important}</style>
 <style scoped>
+.chain{margin:0;padding:0;list-style:none}
+.chain>li:first-child{height:20px}
+.chain>li+li{height:10px;margin-top:4px}
+.matrix>div,.tiles>div{height:12px}
+.clipping{position:relative;overflow:hidden;height:20px}
+.pin{position:absolute;inset:2px 6px}
+.stick{height:26px;overflow:auto}
+.stick>div{position:sticky;top:0;height:12px}
+.carousel{display:flex;overflow-x:auto}
+.carousel>div{flex:0 0 80%;height:28px}
 .fixture{container-type:inline-size}
 .fixture>div,td{background:#dedede}
 .adaptive{display:grid;grid-template-columns:1fr;gap:4px}
@@ -99,6 +118,12 @@ try {
             tag: n.tagName,
             key: n.className,
             order: s.order,
+            rowSpan: n.rowSpan,
+            columnSpan: n.colSpan,
+            position: s.position,
+            scrollWidth: n.scrollWidth,
+            clientWidth: n.clientWidth,
+            overflowX: s.overflowX,
             span: n.getAttribute("span"),
             columns:
               s.gridTemplateColumns === "none"
@@ -146,6 +171,11 @@ try {
       });
       await page.locator("[data-ossify]").waitFor({ state: "detached" });
       const after = await snap(key + "-ready");
+      const carousel = before.nodes.find((n) => n.key === "carousel");
+      assert(carousel.scrollWidth > carousel.clientWidth);
+      assert(before.nodes.some((n) => n.position === "sticky"));
+      assert(before.nodes.some((n) => n.position === "absolute"));
+      assert(before.nodes.some((n) => n.rowSpan === 2));
       const shifts = await page.evaluate(() => {
         window.shifts.push(...window.monitor.takeRecords().map((e) => e.value));
         window.monitor.disconnect();
