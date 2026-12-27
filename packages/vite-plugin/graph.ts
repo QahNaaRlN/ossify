@@ -1,3 +1,4 @@
+import { parse as parseModule } from "@babel/parser";
 import { realpathSync } from "node:fs";
 import { normalizePath } from "vite";
 import { readFile, realpath } from "node:fs/promises";
@@ -6,13 +7,54 @@ import { createHash } from "node:crypto";
 import { version } from "vue/compiler-sfc";
 import { read, type Source, type El } from "../vue/source.js";
 import { plan } from "../vue/plan.js";
-import { createProvider } from "../vue/types.js";
+import { createProvider, type FieldFacts } from "../vue/types.js";
 import type { Config, SkeletonPlan } from "../core/index.js";
+// Follow explicit ESM re-exports only. Never load a module through the runtime.
+function reexports(source: string) {
+  const links = new Map<string, { source: string; name: string }>();
+  try {
+    for (const statement of parseModule(source, {
+      sourceType: "module",
+      plugins: ["typescript"],
+    }).program.body) {
+      if (
+        statement.type !== "ExportNamedDeclaration" ||
+        !statement.source ||
+        statement.exportKind === "type"
+      )
+        continue;
+      for (const binding of statement.specifiers) {
+        if (
+          binding.type !== "ExportSpecifier" ||
+          binding.exportKind === "type" ||
+          binding.exported.type !== "Identifier"
+        )
+          continue;
+        links.set(binding.exported.name, {
+          source: statement.source.value,
+          name:
+            binding.local.type === "Identifier"
+              ? binding.local.name
+              : binding.local.value,
+        });
+      }
+    }
+  } catch {
+    links.clear();
+  }
+  return links;
+}
+
 export type Resolve = (id: string, file: string) => Promise<string | undefined>;
 export const hash = (s: string) =>
   createHash("sha256").update(s).digest("hex").slice(0, 20);
 type Result = { tree: SkeletonPlan; warnings: string[] };
-type Job = { promise: Promise<Result>; deps: Set<string>; value?: Result };
+type Job = {
+  promise: Promise<Result>;
+  deps: Set<string>;
+  absent?: Set<string>;
+  value?: Result;
+};
 export class Graph {
   readonly stats = {
     parsed: 0,
@@ -20,7 +62,10 @@ export class Graph {
     pathHits: 0,
     inputHits: 0,
     planHits: 0,
+    retainedUpdates: 0,
     typeQueries: 0,
+    fieldHits: 0,
+    moduleHits: 0,
     services: 0,
   };
   readonly timings = {
@@ -40,12 +85,15 @@ export class Graph {
   private inputs = new Map<string, string>();
   // Retain a bounded window of unmarked build inputs, without parsing them.
   rememberInput(file: string, code: string) {
+    this.active();
+    file = normalizePath(file);
     if (this.live || this.sources.has(file) || code.length > 65536) return;
     this.inputs.set(file, code);
     if (this.inputs.size > 512)
       this.inputs.delete(this.inputs.keys().next().value!);
   }
   private physical(file: string) {
+    this.active();
     const previous = this.paths.get(file);
     if (previous) {
       this.stats.pathHits++;
@@ -65,11 +113,42 @@ export class Graph {
   private unloaded = new Map<string, Set<string>>();
   private jobs = new Map<string, Job>();
   private reverse = new Map<string, Set<string>>();
+  private fieldCache = new Map<
+    string,
+    { source: Source; value: FieldFacts; missing: string[] }
+  >();
   private provider?: ReturnType<typeof createProvider>;
   get typeVersion() {
     return this.provider?.version;
   }
   private attempted = false;
+  private disposed = false;
+  private revision = 0;
+  private environments = new WeakMap<object, number>();
+  private nextEnvironment = 0;
+  private environmentKey(environment?: object) {
+    if (!environment) return 0;
+    let id = this.environments.get(environment);
+    if (id === undefined)
+      this.environments.set(environment, (id = ++this.nextEnvironment));
+    return id;
+  }
+  private active() {
+    if (this.disposed) throw new Error("Ossify graph disposed");
+  }
+  sizes() {
+    return {
+      fields: this.fieldCache.size,
+      sources: this.sources.size,
+      inputs: this.inputs.size,
+      paths: this.paths.size,
+      relative: this.relativePaths.size,
+      plans: this.jobs.size,
+      evicted: this.unloaded.size,
+      reverse: this.reverse.size,
+      edges: [...this.reverse.values()].reduce((sum, ids) => sum + ids.size, 0),
+    };
+  }
   private signature: string;
   readonly physicalRoot: string;
   constructor(
@@ -103,16 +182,21 @@ export class Graph {
       (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel))
     )
       rel = path.relative(this.physicalRoot, file).split(path.sep).join("/");
+    if (this.disposed) return rel;
     if (this.relativePaths.size >= 1024)
       this.relativePaths.delete(this.relativePaths.keys().next().value!);
     this.relativePaths.set(file, rel);
     return rel;
   };
-  inside = (file: string) =>
-    !path.isAbsolute(this.rel(file)) &&
-    this.rel(file) !== ".." &&
-    !this.rel(file).startsWith("../") &&
-    !this.rel(file).split("/").includes("node_modules");
+  inside = (file: string) => {
+    const rel = this.rel(file);
+    return (
+      !path.isAbsolute(rel) &&
+      rel !== ".." &&
+      !rel.startsWith("../") &&
+      !rel.split("/").includes("node_modules")
+    );
+  };
   id(file: string, n: El) {
     return hash(this.rel(file) + "#" + n.loc.source);
   }
@@ -137,6 +221,8 @@ export class Graph {
     });
   }
   fromCode(file: string, code: string) {
+    this.active();
+    file = normalizePath(file);
     const previous = this.sources.get(file),
       digest = hash(code);
     if (previous?.hash === digest) {
@@ -149,6 +235,8 @@ export class Graph {
     return promise;
   }
   get(file: string): Promise<Source> {
+    this.active();
+    file = normalizePath(file);
     const hit = this.sources.get(file);
     if (hit) {
       this.stats.hits++;
@@ -185,8 +273,88 @@ export class Graph {
       if (!links?.size) this.reverse.delete(file);
     }
   }
+  // Only for dev leaf updates. A changed owner, resolver, type or profile
+  // must still use the full invalidation path. Never suppress Vue's own HMR.
+  async retainLeaf(file: string, load: () => string | Promise<string>) {
+    file = normalizePath(file);
+    const previous = this.sources.get(file);
+    if (
+      !this.live ||
+      !previous?.hash ||
+      !this.reverse.has(file) ||
+      !file.endsWith(".vue") ||
+      this.config.mode !== "explicit" ||
+      this.config.typeAnalysis === "on-demand" ||
+      this.config.adapters.length
+    )
+      return false;
+    try {
+      const [source, code] = await Promise.all([previous.promise, load()]);
+      if (this.sources.get(file) !== previous || source.boundaries.length)
+        return false;
+      const digest = hash(code);
+      if (digest !== previous.hash) {
+        // Only equal-width simple names inside static v-on bindings are
+        // irrelevant. Preserve all offsets and compare every other byte.
+        if (!source.root || code.length > 65536) return false;
+        const edits: [number, number, string][] = [];
+        function visit(nodes: NonNullable<Source["root"]>["children"]) {
+          for (const n of nodes) {
+            if (n.type !== 1) continue;
+            for (const p of n.props) {
+              if (
+                p.type !== 7 ||
+                p.name !== "on" ||
+                p.arg?.type !== 4 ||
+                !p.arg.isStatic ||
+                p.exp?.type !== 4
+              )
+                continue;
+              const { start, end, source: old } = p.exp.loc;
+              const next = code.slice(start.offset, end.offset);
+              const simple = /^[A-Za-z_$][\w$]*$/;
+              if (next !== old && simple.test(old) && simple.test(next))
+                edits.push([start.offset, end.offset, old]);
+            }
+            visit(n.children);
+          }
+        }
+        visit(source.root.children);
+        if (!edits.length) return false;
+        let cursor = 0;
+        const restored: string[] = [];
+        for (const [start, end, old] of edits) {
+          restored.push(code.slice(cursor, start), old);
+          cursor = end;
+        }
+        restored.push(code.slice(cursor));
+        if (hash(restored.join("")) !== previous.hash) return false;
+        const updated = this.parse(file, code);
+        this.remember(file, {
+          hash: digest,
+          promise: Promise.resolve(updated),
+        });
+      }
+      this.stats.retainedUpdates++;
+      return true;
+    } catch {
+      // Invalid source or a file disappearing during read is handled as usual.
+      return false;
+    }
+  }
   invalidate(file: string) {
+    this.revision++;
+    file = normalizePath(file);
     this.inputs.delete(file);
+    if (this.fieldCache.size)
+      for (const [key, record] of this.fieldCache) {
+        if (
+          normalizePath(record.source.file) === file ||
+          record.missing.includes(file) ||
+          record.value.dependencies.some((d) => normalizePath(d) === file)
+        )
+          this.fieldCache.delete(key);
+      }
     this.paths.clear();
     this.sources.delete(file);
     if (
@@ -212,17 +380,26 @@ export class Graph {
       j.value ? [j.value.tree] : [],
     );
   }
-  dispose() {
+  // Forget cached work without disconnecting virtual modules still in Vite.
+  // Pending jobs retry against fresh snapshots on their next await.
+  clearCache() {
+    this.revision++;
+    for (const key of this.jobs.keys()) this.drop(key, true);
     this.provider?.dispose();
     this.provider = undefined;
     this.attempted = false;
-    this.jobs.clear();
-    this.unloaded.clear();
-    this.reverse.clear();
+    this.fieldCache.clear();
+
     this.inputs.clear();
     this.paths.clear();
     this.relativePaths.clear();
     this.sources.clear();
+  }
+  dispose() {
+    this.disposed = true;
+    this.clearCache();
+    this.unloaded.clear();
+    this.reverse.clear();
   }
   async compile(
     file: string,
@@ -231,13 +408,18 @@ export class Graph {
     ssr: boolean,
     resolve: Resolve,
     watch: (file: string) => void,
+    environment?: object,
   ) {
+    file = normalizePath(file);
     for (;;) {
+      this.active();
       if (!this.sources.get(file)?.hash) await this.get(file);
+      this.active();
       const key = [
         this.signature,
         id,
         ssr ? "server" : "client",
+        this.environmentKey(environment),
         this.sources.get(file)?.hash,
       ].join(":");
       let job = this.jobs.get(key);
@@ -249,10 +431,18 @@ export class Graph {
         if (this.unloaded.has(key)) this.drop(key);
         const deps = new Set<string>();
         const track = (target: string) => {
+          target = normalizePath(target);
           if (this.jobs.get(key)?.deps !== deps) return;
           deps.add(target);
           if (!this.reverse.has(target)) this.reverse.set(target, new Set());
           this.reverse.get(target)!.add(key);
+        };
+        // Vite dev treats addWatchFile as a module import. Keep negative
+        // edges in the graph for create events without importing missing files.
+        let absent: Set<string> | undefined;
+        const trackAbsent = (target: string) => {
+          track(target);
+          (absent ??= new Set()).add(normalizePath(target));
         };
         const warnings: string[] = [];
         const promise = Promise.resolve().then(async () => {
@@ -265,29 +455,86 @@ export class Graph {
                 ":1:1 Boundary changed. Reload the parent component.",
             );
           const start = performance.now();
+          const barrels = new Map<string, ReturnType<typeof reexports>>();
           const tree = await plan(owner, n, {
             config: this.config,
             id,
             relative: this.rel,
             warn: (m) => warnings.push(m),
             resolveModule: resolve,
-            resolve: async (spec, from) => {
-              const t = performance.now();
-              const resolved = await resolve(spec, from);
-              this.timings.resolve += performance.now() - t;
-              if (!resolved?.endsWith(".vue") || !this.inside(resolved)) return;
-              track(resolved);
-              const target = await this.physical(resolved);
-              const physicalRelative = path.relative(this.physicalRoot, target);
-              if (
-                physicalRelative === ".." ||
-                physicalRelative.startsWith(".." + path.sep) ||
-                path.isAbsolute(physicalRelative) ||
-                !this.inside(target)
-              )
-                return;
-              track(target);
-              return this.get(target);
+            resolve: async (spec, from, name = "default") => {
+              const visited = new Set<string>();
+              for (let hop = 0; hop <= 12; hop++) {
+                const t = performance.now();
+                // No reverse edge exists while the resolver is pending.
+                // Retry a raced lookup before accepting either a hit or a miss.
+                let resolved: string | undefined;
+                let startRevision: number;
+                do {
+                  startRevision = this.revision;
+                  resolved = await resolve(spec, from);
+                  this.active();
+                } while (startRevision !== this.revision);
+                if (!resolved && /^\.{1,2}\//.test(spec)) {
+                  const local = normalizePath(
+                    path.resolve(path.dirname(from), spec),
+                  );
+                  if (this.inside(local)) {
+                    trackAbsent(local);
+                    if (!path.extname(local)) {
+                      for (const ext of [
+                        ".vue",
+                        ".ts",
+                        ".js",
+                        ".mts",
+                        ".mjs",
+                        ".cts",
+                        ".cjs",
+                      ]) {
+                        trackAbsent(local + ext);
+                        trackAbsent(local + "/index" + ext);
+                      }
+                    }
+                  }
+                }
+                this.timings.resolve += performance.now() - t;
+                if (
+                  !resolved ||
+                  !/\.(?:vue|[cm]?[jt]s)$/.test(resolved) ||
+                  !this.inside(resolved)
+                )
+                  return;
+                track(resolved);
+                const target = await this.physical(resolved);
+                const physicalRelative = path.relative(
+                  this.physicalRoot,
+                  target,
+                );
+                if (
+                  physicalRelative === ".." ||
+                  physicalRelative.startsWith(".." + path.sep) ||
+                  path.isAbsolute(physicalRelative) ||
+                  !this.inside(target)
+                )
+                  return;
+                track(target);
+                if (target.endsWith(".vue"))
+                  return name === "default" ? this.get(target) : undefined;
+                const key = target + "#" + name;
+                if (visited.has(key)) return;
+                visited.add(key);
+                let links = barrels.get(target);
+                if (!links) {
+                  links = reexports(await readFile(target, "utf8"));
+                  barrels.set(target, links);
+                }
+                const next = links.get(name);
+                if (!next) return;
+                spec = next.source;
+                name = next.name;
+                from = target;
+              }
+              return;
             },
             facts:
               this.config.typeAnalysis === "on-demand"
@@ -295,14 +542,38 @@ export class Graph {
                     if (f.setup?.lang !== "ts") return;
                     const t = performance.now();
                     try {
+                      this.active();
                       if (!this.attempted) {
                         this.attempted = true;
                         this.provider = createProvider(this.physicalRoot);
                         if (this.provider) this.stats.services++;
                       }
                       if (!this.provider) return;
+                      const fieldKey = f.file + "\0" + field;
+                      const previous = this.fieldCache.get(fieldKey);
+                      if (previous?.source === f) {
+                        this.stats.fieldHits++;
+                        previous.missing.forEach(trackAbsent);
+                        previous.value.dependencies.forEach(track);
+                        return previous.value;
+                      }
                       this.stats.typeQueries++;
-                      const result = this.provider.facts(f, field);
+                      const missing = new Set<string>();
+                      const result = this.provider.facts(f, field, (path) =>
+                        missing.add(normalizePath(path)),
+                      );
+                      missing.forEach(trackAbsent);
+                      if (result && this.jobs.get(key)?.deps === deps) {
+                        if (this.fieldCache.size >= 512)
+                          this.fieldCache.delete(
+                            this.fieldCache.keys().next().value!,
+                          );
+                        this.fieldCache.set(fieldKey, {
+                          source: f,
+                          value: result,
+                          missing: [...missing],
+                        });
+                      }
                       result?.dependencies.forEach(track);
                       return result;
                     } catch {
@@ -314,6 +585,10 @@ export class Graph {
                 : undefined,
           });
           this.timings.plan += performance.now() - start;
+          if (absent) {
+            const current = this.jobs.get(key);
+            if (current?.deps === deps) current.absent = absent;
+          }
           return { tree, warnings };
         });
         job = { promise, deps };
@@ -324,7 +599,9 @@ export class Graph {
         const result = await job.promise;
         if (this.jobs.get(key) !== job) continue;
         job.value = result;
-        for (const target of job.deps) if (target !== file) watch(target);
+        for (const target of job.deps)
+          if (target !== file && (!this.live || !job.absent?.has(target)))
+            watch(target);
         if (this.jobs.size > 512)
           for (const [k, v] of this.jobs) {
             if (v.value && k !== key) this.drop(k, true);

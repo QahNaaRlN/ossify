@@ -159,8 +159,13 @@ it("preserves options, guards and the full original fallback chain", async () =>
     build: { outDir: "dist" },
   });
   const transform = async (source: string) =>
-    (await (plugin.transform as Function).call(context, source, file))?.code ??
-    source;
+    (
+      await (
+        (typeof plugin.transform === "function"
+          ? plugin.transform
+          : plugin.transform!.handler) as Function
+      ).call(context, source, file)
+    )?.code ?? source;
   const fallback = '<p v-else-if="failed">Error</p><p v-else>Empty</p>';
   const call = query.replace(
     "options",

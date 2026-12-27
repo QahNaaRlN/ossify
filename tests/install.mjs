@@ -11,12 +11,17 @@ import { execFileSync } from "node:child_process";
 const read = (file) => readFileSync(file, "utf8");
 const pkg = JSON.parse(read("package.json"));
 const demo = mkdtempSync(join(tmpdir(), "Ossify install "));
-const command = (cwd, ...args) =>
-  execFileSync("pnpm", args, {
-    cwd,
-    stdio: "inherit",
-    shell: process.platform === "win32",
-  });
+const command = (cwd, ...args) => {
+  const cli = process.env.npm_execpath;
+  const options = { cwd, stdio: "inherit" };
+  if (cli && /[\\/]pnpm\.[cm]?js$/i.test(cli))
+    return execFileSync(process.execPath, [cli, ...args], options);
+  if (process.platform !== "win32") return execFileSync("pnpm", args, options);
+  // Standalone CI invocation can see only the pnpm.cmd shim. Accept literal flags only.
+  if (!args.every((x) => /^[a-zA-Z0-9./_-]+$/.test(x)))
+    throw Error("Unexpected pnpm argument");
+  return execFileSync("cmd.exe", ["/d", "/c", "pnpm", ...args], options);
+};
 try {
   command(process.cwd(), "pack");
   cpSync("playground", demo, {
@@ -63,6 +68,21 @@ try {
     "--max-fallbacks",
     "0",
   );
+  command(
+    demo,
+    "exec",
+    "ossify",
+    "analyze",
+    "--format",
+    "json",
+    "--out",
+    "analysis.json",
+  );
+  if (
+    JSON.parse(read(join(demo, "analysis.json"))).versions.ossify !==
+    pkg.version
+  )
+    throw Error("Wrong packaged CLI version");
   writeFileSync(
     join(demo, "dev.mjs"),
     `

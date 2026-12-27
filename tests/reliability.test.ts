@@ -55,6 +55,7 @@ it("shares simultaneous work, separates targets and refreshes imported types", a
   expect(a.dependencies).toContain("data.ts");
   expect(server.stats.planHits).toBe(1);
   const ssr = await compile(server, true);
+  expect(server.stats.fieldHits).toBeGreaterThan(0);
   expect(ssr).toEqual(a);
   expect(ssr).not.toBe(a);
   const width = (n: Node) => n.children[0].children[0].style.width;
@@ -75,7 +76,10 @@ it("recovers after parse errors and renames without reusing stale plans", async 
   const card = root + "/Card.vue";
   put("Card.vue", "<template><p></template>");
   server.invalidate(card);
-  await expect(compile()).rejects.toThrow("OSS009");
+  await expect(server.get(card)).rejects.toThrow("OSS009");
+  const fallback = await compile();
+  expect(fallback.roots[0].ruleId).toBe("unknown");
+  expect(server.invalidate(card).has(fallback.id)).toBe(true);
   put("Card.vue", "<template><section/></template>");
   server.invalidate(card);
   expect((await compile()).roots[0].tag).toBe("section");
@@ -149,6 +153,9 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
   expect(run.status, run.stderr).toBe(0);
   const json = readFileSync(root + "/report.json", "utf8");
   const report = JSON.parse(json);
+  expect(report.versions.ossify).toBe(
+    JSON.parse(readFileSync("package.json", "utf8")).version,
+  );
   expect(report.counts).toEqual({
     created: 2,
     found: 2,
@@ -158,6 +165,18 @@ it("CLI analyzes unreferenced files, reports fallback totals before repeats, pre
   });
   expect(json).not.toContain("secret");
   expect(json).not.toContain(root);
+  expect(report.explanations).toBeUndefined();
+  const details = cli("analyze", "--explain", "--format", "json");
+  expect(details.status, details.stderr).toBe(0);
+  expect(details.stdout).not.toContain("secret");
+  expect(JSON.parse(details.stdout).explanations).toContainEqual(
+    expect.objectContaining({
+      origin: expect.objectContaining({ file: "Unused.vue" }),
+      ruleId: "unknown",
+      evidence: "fallback",
+      reason: expect.any(String),
+    }),
+  );
   expect(report.diagnostics[0]).toMatchObject({
     severity: "warning",
     code: "OSS002",
@@ -235,4 +254,212 @@ it("resolves physical dependencies of an aliased root without following external
   expect(graph.inside(root + "/Card.vue")).toBe(true);
   expect(graph.inside(dir + "/Other.vue")).toBe(false);
   expect((await compile(graph)).roots[0].tag).toBe("div");
+});
+it("follows renamed local re-exports and invalidates their chain", async () => {
+  const { put, compile, server, root } = fixture();
+  put(
+    "Card.vue",
+    '<script setup>import { Tile as LocalTile } from "./index.ts"</script><template><local-tile/></template>',
+  );
+  put("index.ts", 'export { Badge as Tile } from "./ui.ts"');
+  put("ui.ts", 'export { default as Badge } from "./Badge.vue"');
+  put(
+    "Badge.vue",
+    '<template><article class="tile"><p>{{ label }}</p></article></template>',
+  );
+  const first = await compile();
+  expect(first.roots[0].tag).toBe("article");
+  expect(server.invalidate(root + "/index.ts").size).toBeGreaterThan(0);
+  await compile();
+  put("ui.ts", 'export { Tile as Badge } from "./index.ts"');
+  server.invalidate(root + "/ui.ts");
+  expect((await compile()).roots[0].ruleId).toBe("unknown");
+});
+
+import ossify from "../packages/vite-plugin/index.js";
+import { mkdirSync } from "node:fs";
+it("checks TypeScript metadata only when enabled without importing its implementation", () => {
+  const { root, put } = fixture();
+  mkdirSync(root + "/node_modules/typescript", { recursive: true });
+  put(
+    "node_modules/typescript/package.json",
+    JSON.stringify({ name: "typescript", version: "6.0.0" }),
+  );
+  put("node_modules/typescript/index.js", 'throw Error("should not load")');
+  const initialize = (typeAnalysis: "off" | "on-demand") =>
+    (ossify({ typeAnalysis }).configResolved as Function)({
+      root,
+      command: "build",
+      resolve: { alias: [] },
+      build: { outDir: "dist" },
+    });
+  expect(() => initialize("off")).not.toThrow();
+  expect(() => initialize("on-demand")).toThrow(
+    /OSS008 Unsupported TypeScript/,
+  );
+});
+
+it("gives explicit line counts precedence over literal type widths", async () => {
+  const { compile, put } = fixture();
+  put(
+    "Card.vue",
+    '<script setup lang="ts">const props=defineProps<{label:"Hello"}>()</script><template><p skeleton-lines="3">{{props.label}}</p></template>',
+  );
+  const root = (await compile()).roots[0];
+  const lines = root.children.filter((n) => n.kind === "text");
+  expect(lines.map((n) => n.style.width)).toEqual(["100%", "100%", "65%"]);
+  expect(lines[0].evidence).toBe("explicit");
+});
+it("invalidates unresolved local imports on recreation without touching siblings", async () => {
+  const { root, page, put } = fixture();
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  const id = graph.id(page, owner.boundaries[0]);
+  const child = root + "/Card.vue";
+  const observed: string[] = [];
+  let present = true;
+  const compile = () =>
+    graph.compile(
+      page,
+      0,
+      id,
+      false,
+      async () => (present ? child : undefined),
+      (target) => observed.push(target),
+    );
+  await compile();
+  rmSync(child);
+  present = false;
+  expect(observed).toEqual([child.replaceAll("\\", "/")]);
+  observed.length = 0;
+  expect(graph.invalidate(child).has(id)).toBe(true);
+  expect((await compile()).tree.roots[0].ruleId).toBe("unknown");
+  expect(observed).toEqual([]);
+  expect(graph.invalidate(root + "/Other.vue").size).toBe(0);
+  put("Card.vue", "<template><article/></template>");
+  present = true;
+  expect(graph.invalidate(child).has(id)).toBe(true);
+  expect((await compile()).tree.roots[0].tag).toBe("article");
+});
+it("does not resurrect a disposed graph after asynchronous resolution", async () => {
+  const { root, page } = fixture();
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  let closed = false;
+  const pending = graph.compile(
+    page,
+    0,
+    graph.id(page, owner.boundaries[0]),
+    false,
+    async () => {
+      if (!closed) {
+        closed = true;
+        graph.dispose();
+      }
+      return root + "/Card.vue";
+    },
+    () => {},
+  );
+  await expect(pending).rejects.toThrow(/disposed/);
+  expect(graph.plans()).toHaveLength(0);
+  expect(graph.sources.size).toBe(0);
+});
+it("retries a stale lookup before committing an edge and tracks only the winning file", async () => {
+  const { root, put, page } = fixture();
+  put("Winner.vue", "<template><article/></template>");
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  let calls = 0;
+  const result = await graph.compile(
+    page,
+    0,
+    graph.id(page, owner.boundaries[0]),
+    false,
+    async () => {
+      if (++calls === 1) {
+        await Promise.resolve();
+        graph.invalidate(root + "/Card.vue");
+        return root + "/Card.vue";
+      }
+      return root + "/Winner.vue";
+    },
+    () => {},
+  );
+  expect(result.tree.roots[0].tag).toBe("article");
+  expect(graph.invalidate(root + "/Card.vue").size).toBe(0);
+  expect(graph.invalidate(root + "/Winner.vue").size).toBe(1);
+  graph.dispose();
+  expect(Object.values(graph.sizes()).every((n) => n === 0)).toBe(true);
+});
+it("tracks creation, remapping and removal of TypeScript path aliases", async () => {
+  const { server, root, put, compile } = fixture();
+  put(
+    "Card.vue",
+    '<script setup lang="ts">import type {Data} from "@fields";const props=defineProps<Data>()</script><template><div><p>{{props.label}}</p></div></template>',
+  );
+  put("short.ts", 'export type Data={label:"Tiny"}');
+  const width = async () =>
+    (await compile()).roots[0].children[0].children[0].style.width;
+  expect(await width()).toBe("60%");
+  for (const [name, value] of [
+    ["data.ts", "7ch"],
+    ["short.ts", "4ch"],
+  ]) {
+    put(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { paths: { "@fields": ["./" + name] } },
+      }),
+    );
+    expect(server.invalidate(root + "/tsconfig.json").size).toBe(1);
+    expect(await width()).toBe(value);
+  }
+  rmSync(root + "/tsconfig.json");
+  server.invalidate(root + "/tsconfig.json");
+  expect(await width()).toBe("60%");
+  server.dispose();
+});
+it("recovers inferred width after an initially missing type file appears", async () => {
+  const { server, root, put, compile } = fixture();
+  rmSync(root + "/data.ts");
+  const width = async () =>
+    (await compile()).roots[0].children[0].children[0].style.width;
+  expect(await width()).toBe("60%");
+  put("data.ts", 'export type Data={label:"Ready"}');
+  expect(server.invalidate(root + "/data.ts").size).toBe(1);
+  expect(await width()).toBe("5ch");
+  server.dispose();
+});
+
+it("isolates same-target Vite environments and keeps live edges across a cache reset", async () => {
+  const { root, put, page } = fixture();
+  put("Worker.vue", "<template><article/></template>");
+  const graph = new Graph(root, configure({}), true);
+  const id = graph.id(page, (await graph.get(page)).boundaries[0]);
+  const browser = {},
+    worker = {};
+  const compile = (env: object) =>
+    graph.compile(
+      page,
+      0,
+      id,
+      false,
+      async () => root + (env === browser ? "/Card.vue" : "/Worker.vue"),
+      () => {},
+      env,
+    );
+  const [client, other] = await Promise.all([
+    compile(browser),
+    compile(worker),
+  ]);
+  expect(client.tree.roots[0].tag).toBe("div");
+  expect(other.tree.roots[0].tag).toBe("article");
+  expect(await compile(browser)).toBe(client);
+  graph.clearCache();
+  expect(graph.plans()).toHaveLength(0);
+  expect(graph.invalidate(root + "/Worker.vue")).toEqual(new Set([id]));
+  const reset = await compile(browser);
+  expect(reset).not.toBe(client);
+  expect(reset).toEqual(client);
+  graph.dispose();
 });

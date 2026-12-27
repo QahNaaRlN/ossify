@@ -4,6 +4,7 @@ export type Options = {
   mode?: "explicit" | "smart";
   adapters?: OssifyAdapter[];
   typeAnalysis?: "off" | "on-demand";
+  sourceRoot?: string;
   include?: string[];
   exclude?: string[];
   excludeClasses?: string[];
@@ -17,6 +18,28 @@ export type Options = {
 };
 export const size = /^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|ch|%))$/;
 export function configure(opts: Options) {
+  const invalid = () => {
+    throw Error(
+      "OSS008 Invalid Ossify configuration. Check explicit mode, dimensions and limits.",
+    );
+  };
+  const record = (v: unknown) =>
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    (Object.getPrototypeOf(v) === Object.prototype ||
+      Object.getPrototypeOf(v) === null);
+  if (
+    !record(opts) ||
+    [opts.repeat, opts.components, opts.diagnostics].some(
+      (v) => v !== undefined && !record(v),
+    ) ||
+    (Object.hasOwn(opts, "components") && opts.components === undefined) ||
+    opts.adapters === null ||
+    opts.typeAnalysis === null ||
+    opts.diagnostics?.failOn === null
+  )
+    invalid();
   const config = {
     mode: "explicit",
     motion: "pulse",
@@ -27,11 +50,6 @@ export function configure(opts: Options) {
     ...opts,
     repeat: { max: 24, fallback: 3, ...opts.repeat },
   };
-  const invalid = () => {
-    throw Error(
-      "OSS008 Invalid Ossify configuration. Check explicit mode, dimensions and limits.",
-    );
-  };
   if (
     Object.keys(opts).some(
       (k) =>
@@ -39,6 +57,7 @@ export function configure(opts: Options) {
           "mode",
           "adapters",
           "typeAnalysis",
+          "sourceRoot",
           "include",
           "exclude",
           "excludeClasses",
@@ -51,6 +70,10 @@ export function configure(opts: Options) {
           "diagnostics",
         ].includes(k),
     ) ||
+    (opts.sourceRoot !== undefined &&
+      (typeof opts.sourceRoot !== "string" ||
+        !opts.sourceRoot.trim() ||
+        opts.sourceRoot.includes("\0"))) ||
     !["explicit", "smart"].includes(config.mode) ||
     !["off", "on-demand"].includes(opts.typeAnalysis ?? "off") ||
     !["pulse", "shimmer", "none"].includes(config.motion) ||
@@ -99,11 +122,16 @@ export function configure(opts: Options) {
     invalid();
   for (const r of Object.values(config.components))
     if (
-      !r ||
+      !record(r) ||
+      Object.keys(r).some(
+        (key) => !["shape", "width", "height", "sizeFromProp"].includes(key),
+      ) ||
       (r.sizeFromProp !== undefined &&
         (typeof r.sizeFromProp !== "string" || !r.sizeFromProp)) ||
       !["text", "rect", "circle", "ignore"].includes(r.shape) ||
-      [r.width, r.height].some((x) => x != null && !size.test(x))
+      [r.width, r.height].some(
+        (x) => x !== undefined && (typeof x !== "string" || !size.test(x)),
+      )
     )
       invalid();
   return {
@@ -170,38 +198,52 @@ export function safeWait(s: string) {
     return false;
   }
 }
+const textSizes: Record<string, string> = {
+  name: "16ch",
+  fullname: "16ch",
+  email: "24ch",
+  price: "8ch",
+  amount: "8ch",
+  createdat: "16ch",
+  updatedat: "16ch",
+  title: "70%",
+};
 export function estimate(
   field: string,
   heading: boolean,
   lines?: number,
   width?: string,
 ) {
+  return estimateText(field, heading, lines, width).widths;
+}
+export function estimateText(
+  field: string,
+  heading: boolean,
+  lines?: number,
+  width?: string,
+) {
   const name = field.replaceAll("_", "").toLowerCase();
-  const sizes: Record<string, string> = {
-    name: "16ch",
-    fullname: "16ch",
-    email: "24ch",
-    price: "8ch",
-    amount: "8ch",
-    createdat: "16ch",
-    updatedat: "16ch",
-    title: "70%",
-  };
-  const n = lines ?? (["bio", "description"].includes(name) ? 3 : 1);
-  return Array.from(
-    { length: n },
-    (_, i) =>
-      width ??
-      (n > 1
-        ? i === n - 1
-          ? "65%"
-          : "100%"
-        : Object.hasOwn(sizes, name)
-          ? sizes[name]
+  const n = lines ?? (!width && ["bio", "description"].includes(name) ? 3 : 1);
+  const known = Object.hasOwn(textSizes, name);
+  const ruleId = lines
+    ? "explicit-lines"
+    : width
+      ? "length"
+      : n > 1
+        ? "multiline-field"
+        : known
+          ? "field-width"
           : heading
-            ? "70%"
-            : "60%"),
+            ? "default-heading"
+            : "default-text";
+  const widths = Array.from({ length: n }, (_, i) =>
+    n > 1
+      ? i === n - 1
+        ? "65%"
+        : "100%"
+      : (width ?? (known ? textSizes[name] : heading ? "70%" : "60%")),
   );
+  return { widths, ruleId };
 }
 export type Node = {
   origin: { file: string; start: number; end: number };
@@ -224,9 +266,34 @@ export type SkeletonPlan = {
   dependencies: string[];
 };
 export const css = (motion: string) => `
+.ossify-projection{display:contents}
+.ossify-projection :where(*){min-inline-size:0;max-inline-size:100%}
+@layer base { :where([data-ossify]){max-inline-size:100%;min-inline-size:0;overflow-x:clip}
+:where([data-ossify] *){min-inline-size:0;max-inline-size:100%}
 :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
+:where(.ossify-conditional){display:block;height:auto;min-height:1em}
+:where(.ossify-conditional):empty::before{content:"";display:block;height:1em;flex:none}
+:where(.ossify-button){height:auto;width:auto}
+:where(.ossify-button)::before{content:"";display:block;width:7ch;max-width:100%;height:1lh}
+}
 .ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
+.ossify-split{flex-wrap:wrap}
+.ossify-split > .flex-1{flex-basis:min(100%,16em)}
+.ossify-split > .shrink-0 .flex-col.shrink-0{flex-shrink:1}
 .ossify-line{height:.84em}
+.ossify-fluid,.ossify-measure{display:inline-grid;grid-template-columns:minmax(0,10.5em);max-width:100%;min-width:0}
+.ossify-fluid{min-inline-size:min(100%,4em)}
+.ossify-measure{vertical-align:top}
+.ossify-flow{container:ossify-text / inline-size;min-width:0;display:grid;grid-auto-rows:1lh;align-items:center}
+.ossify-heading{row-gap:.25em}
+.ossify-middle,.ossify-wrap{display:none}
+@container ossify-text (width < 10em){.ossify-wrap{display:inline-block}}
+@container ossify-text (width < 7em){.ossify-middle{display:inline-block}}
+.ossify-reserve{container:ossify-region / inline-size;contain-intrinsic-inline-size:36em;min-inline-size:0;flex-grow:1}
+:where(.ossify-reserve)>:last-child{--ossify-rows:3;--ossify-gaps:1;min-block-size:calc(var(--ossify-rows)*var(--ossify-row-size,1.25em) + var(--ossify-gaps)*var(--ossify-row-gap,.25em))}
+@container ossify-region (width < 16em){:where(.ossify-reserve)>:last-child{--ossify-rows:5}}
+@container ossify-region (width < 12em){:where(.ossify-reserve)>:last-child{--ossify-rows:7;--ossify-gaps:2}}
+@container ossify-region (width < 8em){:where(.ossify-reserve)>:last-child{--ossify-rows:9}}
 @media (prefers-reduced-motion:no-preference){
 ${motion === "none" ? "" : motion === "pulse" ? ".ossify-fill{animation:ossify-pulse var(--ossify-duration,1.6s) ease-in-out infinite}@keyframes ossify-pulse{50%{opacity:.52}}" : ".ossify-fill{background-image:linear-gradient(100deg,transparent 30%,var(--ossify-highlight,#ffffff88),transparent 70%);background-size:200% 100%;animation:ossify-shimmer var(--ossify-duration,1.6s) linear infinite}@keyframes ossify-shimmer{from{background-position:200% 0}to{background-position:0 0}}"}
 }`;

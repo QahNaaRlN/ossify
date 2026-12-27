@@ -1,6 +1,6 @@
 import { build } from "vite";
 import { chromium } from "playwright";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 const dir = "docs/results";
@@ -48,9 +48,29 @@ try {
   p.setDefaultTimeout(5000);
   const errors = [];
   await p.goto("about:blank");
-  await p.evaluate(async () => {
-    await new FontFace("Fixed", 'local("Liberation Sans")').load();
-  });
+  // Allow offline Windows workers to supply the same fonts without installing them.
+  const fontDir = process.env.OSSIFY_FONT_DIR;
+  const fonts = fontDir
+    ? ["Regular", "Bold"].map((style) =>
+        readFileSync(
+          resolve(fontDir, "LiberationSans-" + style + ".ttf"),
+        ).toString("base64"),
+      )
+    : [];
+  await p.evaluate(async (data) => {
+    if (!data.length) {
+      await new FontFace("Fixed", 'local("Liberation Sans")').load();
+      return;
+    }
+    for (const [i, font] of data.entries()) {
+      const face = new FontFace(
+        "Liberation Sans",
+        "url(data:font/ttf;base64," + font + ")",
+        { weight: i ? "700" : "400" },
+      );
+      document.fonts.add(await face.load());
+    }
+  }, fonts);
   p.on("pageerror", (e) => errors.push(e.message));
   for (const width of [375, 768, 1440])
     for (const theme of ["light", "dark"]) {

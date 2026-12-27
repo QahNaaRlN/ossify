@@ -1,6 +1,6 @@
 {
   "name": "vite-plugin-ossify",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "files": [
     "dist",
@@ -33,7 +33,7 @@
     "dev": "vite playground",
     "demo": "vite build playground",
     "check": "vue-tsc --noEmit -p playground && vue-tsc --noEmit -p examples/smart",
-    "test": "pnpm build && pnpm check && vitest run && node tests/browser.mjs && node tests/ssr.mjs && node tests/smart.mjs",
+    "test": "pnpm build && pnpm check && vitest run && node tests/responsive.mjs && node tests/workspace.mjs && node tests/templates.mjs && node tests/calibration.mjs && node tests/responsive-profile.mjs && node tests/browser.mjs && node tests/ssr.mjs && node tests/smart.mjs",
     "probe": "node tests/probe.mjs",
     "prepack": "pnpm build",
     "offline": "pnpm build && pnpm demo && node scripts/offline.mjs",
@@ -51,7 +51,7 @@
   },
   "peerDependencies": {
     "typescript": ">=5.8.3 <6",
-    "vite": "^7.0.0",
+    "vite": "^7.0.0 || ^8.0.0",
     "vue": "^3.5.0"
   },
   "dependencies": {

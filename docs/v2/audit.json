@@ -1,0 +1,964 @@
+{
+  "schema": "qa-report/1",
+  "project": "Ossify",
+  "title": "Переход к 2.0 · аудит по требованиям",
+  "context": "27.12.2026 · статическая сверка исходников Ossify cd32e6691d5d134d12db1bf3bdee60a1c15ccb01 и сохранённого аудита 1.0. Windows, локальная ветка fix/responsive-text-skeletons. Прежний пилот частного пилота использовал имитации запросов, без калибровки. Код 2.0 ещё не принят. Тесты, сборки и API приложения в этой сверке не запускались.",
+  "items": [
+    {
+      "id": "R01.1",
+      "kind": "behavior",
+      "group": "01 · Повторы и неизвестные данные",
+      "title": "Точная длина",
+      "context": "Изменить · E4 · T01-1",
+      "actual": "В plan.ts:496 порядок page ?? tuple ?? fallback. Поднять доказанную длину выше оценки страницы.",
+      "expected": "Явная допустимая подсказка имеет приоритет. Иначе доказанная длина литерала или кортежа даёт exact, включая 0. Размер страницы остаётся оценкой. При max=24 превышение ограничить с OSS005.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Сравнить массивы длиной 0, 2, 25 и размер страницы 20 при неизвестном ответе. Получить 0, 2, 24 с OSS005 и отсутствие ложного exact."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:51",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L51"
+        },
+        {
+          "label": "packages/vue/plan.ts:496",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L496"
+        }
+      ]
+    },
+    {
+      "id": "R01.2",
+      "kind": "behavior",
+      "group": "01 · Повторы и неизвестные данные",
+      "title": "Свободное пространство",
+      "context": "Изменить · E4 · F05, T01-2",
+      "actual": "В core/index.ts:51 отсутствие опции даёт 3. Развести неявное значение и запрос совместимости.",
+      "expected": "Для неизвестного количества по умолчанию single. Применять fill только при независимой от детей высоте области и доказанном шаге. Число полностью помещающихся элементов с зазором g равно floor((H+g)/(h+g)), в пределах бюджета. При неизвестном шаге оставить single. Не добавлять скролл.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "При h=40 и g=8 в 136 px видны 3, при auto один, при нуле доступной высоты ни одного. Изменить ширину без чтения DOM."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:51",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L51"
+        },
+        {
+          "label": "packages/vue/plan.ts:496",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L496"
+        }
+      ]
+    },
+    {
+      "id": "R01.3",
+      "kind": "behavior",
+      "group": "01 · Повторы и неизвестные данные",
+      "title": "Вложенность",
+      "context": "Расширить · E4 · A07, F08, F10, Q07, Q08, T01-3",
+      "actual": "plan.ts:512–517 ограничивает повторы. Проверить произведение вместе с резервом на локальные замены.",
+      "expected": "Ограничить произведение повторений, глубину 12 и весь план 1500 узлами с учётом замен. Вложенная неизвестная коллекция даёт одного представителя. Индексы стабильны.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Собрать 24×24 и цикл A→B→A. Проверить бюджет, стабильные ключи, завершение и OSS005 при усечении."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:51",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L51"
+        },
+        {
+          "label": "packages/vue/plan.ts:496",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L496"
+        }
+      ]
+    },
+    {
+      "id": "R01.4",
+      "kind": "behavior",
+      "group": "01 · Повторы и неизвестные данные",
+      "title": "Эксперимент row",
+      "context": "Эксперимент · E4 · T01-4",
+      "actual": "Испытать отдельно. Не включать в стандартный режим приёмки.",
+      "expected": "Только в эксперименте заполнять одну доказанную строку сетки без измерения DOM. Не переопределять exact и fill. При auto-fit без доказательства безопасного ограничения сохранить single.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "В сетке на три колонки сравнить 3 позиции с single. Уменьшить область и исключить вторую строку. Результат не блокирует выпуск без row."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "packages/core/index.ts:51",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L51"
+        },
+        {
+          "label": "packages/vue/plan.ts:496",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L496"
+        }
+      ]
+    },
+    {
+      "id": "R02.1",
+      "kind": "behavior",
+      "group": "02 · Целевое состояние",
+      "title": "Три значения",
+      "context": "Расширить · E3 · F04, T02-1",
+      "actual": "plan.ts:146–164 содержит listChecks и dataPaths. Проверить произвольную композицию и затенение.",
+      "expected": "Использовать true, false и unknown для статических выражений, учитывая короткое замыкание. Не выводить факты по имени поля. Передавать доказанные литералы и связи props с учётом затенения.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить false && unknown, true ИЛИ unknown, отрицание unknown и два уровня props с одноимённой локальной переменной."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:752",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L752"
+        },
+        {
+          "label": "packages/vue/smart.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/smart.ts#L219"
+        },
+        {
+          "label": "Ossify #32",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/32"
+        }
+      ]
+    },
+    {
+      "id": "R02.2",
+      "kind": "behavior",
+      "group": "02 · Целевое состояние",
+      "title": "Проекция успеха",
+      "context": "Расширить · E3 · T02-2",
+      "actual": "Есть обработка простого случая данных. Развести Now и Success между несколькими уровнями.",
+      "expected": "Отдельно хранить факты сейчас и факты для успешного ответа. Связать загрузку и источник через доказанный поток данных. Для v-skeleton вывести лишь ложность условия ожидания в целевом состоянии, не значения отдельных операндов конъюнкции.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Для loading && enabled не выводить !loading. В доказанной ветви данных сохранить заголовок, исключить spinner. Не раскрыть order && canEdit."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:752",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L752"
+        },
+        {
+          "label": "packages/vue/smart.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/smart.ts#L219"
+        },
+        {
+          "label": "Ossify #32",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/32"
+        }
+      ]
+    },
+    {
+      "id": "R02.3",
+      "kind": "behavior",
+      "group": "02 · Целевое состояние",
+      "title": "Состояния запроса",
+      "context": "Перепроверить · E3 · A04, A05, A14, A20, T02-3",
+      "actual": "В старом аудите A04, A05, A14 и A20 подтверждены. Повторить с проекцией успеха.",
+      "expected": "В smart признавать Vue Query по происхождению импорта и единственной цепочке. Обновление с данными сохраняет экземпляр. Ошибка, disabled, paused и пустой ответ не дают вечной заглушки. В explicit сохранять семантику выражения владельца.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Пройти cold → success → refresh → error, затем disabled и пустой массив. Сверить фокус, введённое значение, OSS007 для спорной связи."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:752",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L752"
+        },
+        {
+          "label": "packages/vue/smart.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/smart.ts#L219"
+        },
+        {
+          "label": "Ossify #32",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/32"
+        }
+      ]
+    },
+    {
+      "id": "R03.1",
+      "kind": "behavior",
+      "group": "03 · Гибридный выбор",
+      "title": "Повторное использование решения Vue",
+      "context": "Расширить · E3 · A01, A02, A03, F07, Q01, T03-1",
+      "actual": "Нужен дифференциальный тест числа чтений на новой границе.",
+      "expected": "Сначала использовать статический факт. Допустим только результат уже выполненного выбора внешней ветви в том же render и области видимости. Не читать повторно props, getter, computed, ref или путь к данным. При отсутствии доказательства перейти к статической замене.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Сравнить число вызовов getter с контрольной ветвью Vue, переключить compact во время загрузки. Лишних чтений 0, активен один вариант."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/index.ts:210",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L210"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        }
+      ]
+    },
+    {
+      "id": "R03.2",
+      "kind": "behavior",
+      "group": "03 · Гибридный выбор",
+      "title": "Локальные варианты",
+      "context": "Расширить · E3 · A13, F17, Q11, T03-2",
+      "actual": "Сохранить старую проекцию и добавить внутреннюю ссылку на готовую ветвь.",
+      "expected": "Генерировать локальные альтернативы при сборке. Не строить декартово произведение, не встраивать данные или закрытые подписи. Один вход для SSR и hydration должен вести к одному варианту.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Скомпилировать 20 независимых условий. Проверить линейное число локальных решений, отсутствие пользовательских значений в IR и равенство SSR."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/index.ts:210",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L210"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        }
+      ]
+    },
+    {
+      "id": "R04.1",
+      "kind": "behavior",
+      "group": "04 · Компоненты и слоты",
+      "title": "Источники структуры",
+      "context": "Расширить · E5 · T04-1",
+      "actual": "Реэкспорты и разрешение файлов есть. Подтвердить версию и границы чтения адаптера.",
+      "expected": "Разрешать доступный SFC в разрешённых корнях через граф Vite. При непрозрачной зависимости проверить декларативный адаптер по пакету, экспорту и совместимой версии. Не декомпилировать и не запускать JS библиотеки.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить локальный SFC, реэкспорт, разрешённый пакет, выход за корень и неизвестную версию. Последние два не читаются как SFC и дают локальную замену."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/slots.ts:15",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/slots.ts#L15"
+        },
+        {
+          "label": "packages/vue/plan.ts:606",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L606"
+        },
+        {
+          "label": "packages/vite-plugin/graph.ts:194",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L194"
+        },
+        {
+          "label": "Ossify #39",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/39"
+        }
+      ]
+    },
+    {
+      "id": "R04.2",
+      "kind": "behavior",
+      "group": "04 · Компоненты и слоты",
+      "title": "Владение слотами",
+      "context": "Расширить · E5 · A19, F11, Q03, T04-2",
+      "actual": "В plan.ts:591–606 спорный слот уходит в dynamic-slot. Добавить символические параметры с происхождением.",
+      "expected": "Положение, порядок и видимость задаёт принимающий компонент. Область имён и стили сохраняет поставщик. Учитывать пустое содержимое, запасной шаблон и вложенное перенаправление. Scoped props символические.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Передать footer до header, два экземпляра с разным содержимым, пустой слот и row с item. Проверить порядок, отсутствие утечки и ноль вызовов слота."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/slots.ts:15",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/slots.ts#L15"
+        },
+        {
+          "label": "packages/vue/plan.ts:606",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L606"
+        },
+        {
+          "label": "packages/vite-plugin/graph.ts:194",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L194"
+        },
+        {
+          "label": "Ossify #39",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/39"
+        }
+      ]
+    },
+    {
+      "id": "R04.3",
+      "kind": "behavior",
+      "group": "04 · Компоненты и слоты",
+      "title": "Динамические цели",
+      "context": "Расширить · E5 · T04-3",
+      "actual": "Статическая цель уже проверялась по R266. Остался допустимый выбор без нового вычисления.",
+      "expected": "Разрешать component :is и имена слотов только по доказанной цели или разрешённому выбору R03.1. Прозрачность обёртки требует доказательства. Не разворачивать все вкладки.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Выбрать одну вкладку, затем передать неизвестное имя. Не показывать обе панели и не вызывать resolveComponent пользователя."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/slots.ts:15",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/slots.ts#L15"
+        },
+        {
+          "label": "packages/vue/plan.ts:606",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L606"
+        },
+        {
+          "label": "packages/vite-plugin/graph.ts:194",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L194"
+        },
+        {
+          "label": "Ossify #39",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/39"
+        }
+      ]
+    },
+    {
+      "id": "R04.4",
+      "kind": "behavior",
+      "group": "04 · Компоненты и слоты",
+      "title": "Модальная оболочка",
+      "context": "Добавить · E5 · F12, Q02, T04-4",
+      "actual": "Нужны версионный адаптер и тест панели вместо измерения поверхности overlay.",
+      "expected": "Первый адаптер vue-final-modal формирует инертную панель только при доказанном открытии. Отдельно моделировать панель и фон. Не создавать Teleport, focus trap или блокировку прокрутки силами замены.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить открыто, закрыто, неизвестно и неподдерживаемую версию. Сопоставлять панель с панелью. Изменений фокуса и блокировки body нет."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "packages/vue/slots.ts:15",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/slots.ts#L15"
+        },
+        {
+          "label": "packages/vue/plan.ts:606",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L606"
+        },
+        {
+          "label": "packages/vite-plugin/graph.ts:194",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L194"
+        },
+        {
+          "label": "Ossify #39",
+          "url": "https://github.com/QahNaaRlN/ossify/issues/39"
+        }
+      ]
+    },
+    {
+      "id": "R05.1",
+      "kind": "behavior",
+      "group": "05 · Геометрия текста",
+      "title": "Типографика",
+      "context": "Расширить · E6 · T05-1",
+      "actual": "Нужны языки, разные метрики шрифта и измерение строк отдельно от родителя.",
+      "expected": "Сохранять семантический контейнер, font, line-height, spacing, направление, выравнивание и ограничения CSS. Измерения для рендера запрещены. Не считать ch точной шириной произвольного знака.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Один шаблон при 12, 14, 16, 20, 24 и 32 px. Сравнить высоты строк, выравнивание и смену шрифта в RTL и LTR."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L219"
+        },
+        {
+          "label": "packages/vue/plan.ts:300",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L300"
+        }
+      ]
+    },
+    {
+      "id": "R05.2",
+      "kind": "behavior",
+      "group": "05 · Геометрия текста",
+      "title": "Объём текста",
+      "context": "Изменить · E6 · F06, T05-2",
+      "actual": "В estimateText имя bio или description без ширины даёт 3 строки. Понизить приоритет имён.",
+      "expected": "Учитывать статические фрагменты, доказанный формат, HTML и доступные типы, затем контекст и слабые признаки имён. Имена не определяют видимость. Форматтеры и переводчик не вызываются. Для неизвестных данных сохранить переносимую оценку.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить смешанное «Заказ №», литеральный union, цену, телефон, IP и почтовый адрес с одинаковым именем. Счётчики функций равны 0."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L219"
+        },
+        {
+          "label": "packages/vue/plan.ts:300",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L300"
+        }
+      ]
+    },
+    {
+      "id": "R05.3",
+      "kind": "behavior",
+      "group": "05 · Геометрия текста",
+      "title": "Переносы",
+      "context": "Изменить · E6 · T05-3",
+      "actual": "Массив ширин заменять потоком там, где разрешены переносы. Сравнить два прототипа.",
+      "expected": "Для nowrap применять single-line. Для переносимого текста использовать flow с естественной раскладкой. line-clamp задаёт потолок. fill применим в независимо заданной области. Сохранять явные известные переносы и правила разрыва длинных слов.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Один план при 80, 120, 240, 600 px. Проверить clamp 1/2/3, pre-line, anywhere, truncate и длинный токен. Нет роста сверх ограничения и новых переполнений."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L219"
+        },
+        {
+          "label": "packages/vue/plan.ts:300",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L300"
+        }
+      ]
+    },
+    {
+      "id": "R05.4",
+      "kind": "behavior",
+      "group": "05 · Геометрия текста",
+      "title": "Пустота и инертность",
+      "context": "Расширить · E6 · A15, T05-4",
+      "actual": "Добавить случаи пустой строки и проверки поиска и копирования для нового представления.",
+      "expected": "У доказанно пустого текста убрать полосу, сохранить геометрию оболочки. Для optional не утверждать наличие данных. Синтетические фрагменты исключить из доступного имени, поиска и копирования.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить пустое значение, условный узел и выражение с обязательной текстовой заменой. Проверить буфер, поиск, дерево доступности и число DOM-узлов."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/core/index.ts:219",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/core/index.ts#L219"
+        },
+        {
+          "label": "packages/vue/plan.ts:300",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L300"
+        }
+      ]
+    },
+    {
+      "id": "R06.1",
+      "kind": "behavior",
+      "group": "06 · Контейнеры и CSS",
+      "title": "Дерево раскладки",
+      "context": "Перепроверить · E4 · A10, F19, G03, G04, G08, T06-1",
+      "actual": "A10 подтверждал базовую валидность. Повторить с позиционными селекторами и span.",
+      "expected": "Сохранять теги и непосредственных детей, порядок, используемые селекторы и box model. Не добавлять значимых обёрток. У таблиц сохранять группы, ячейки, colgroup, span и режим расчёта.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить >, соседей, first-child, несколько корней, списки и таблицу с rowspan и colspan. Сравнить позиции и валидность HTML."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:438",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L438"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        },
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R06.2",
+      "kind": "behavior",
+      "group": "06 · Контейнеры и CSS",
+      "title": "Нативный CSS",
+      "context": "Расширить · E4 · A09, G05, G09, T06-2",
+      "actual": "Аудит R274 подтверждал предупреждение OSS006 для CSS Modules. Проверить сохранение геометрии, а не только диагностику.",
+      "expected": "Сохранить каскад применимых классов, scoped и slotted, CSS Modules, переменные, media и container queries. Не создавать новых query-контейнеров. Не копировать обработчики, URL, произвольные атрибуты или активные эффекты. Ограничения глобального CSS отмечать OSS006.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Разместить один компонент в двух контейнерах на одном экране. Пройти breakpoint ±1, две темы и конфликт scoped-классов. Нет запросов к контрольным URL."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:438",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L438"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        },
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R06.3",
+      "kind": "behavior",
+      "group": "06 · Контейнеры и CSS",
+      "title": "Flex и Grid",
+      "context": "Расширить · E4 · G01, G02, G06, G07, T06-3",
+      "actual": "Нужна расширенная матрица intrinsic, subgrid и независимой ширины контейнера.",
+      "expected": "Сохранить grow, shrink, basis, min/max, wrap, gap, order, alignment, intrinsic sizing, tracks и spans. Делегировать расчёт браузеру. Сдерживать влияние минимального размера собственных заглушек локально.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Сравнить аватар shrink-0 и гибкий текст, minmax, auto-fill, auto-fit, subgrid в поддерживаемом браузере. Проверить порядок, размеры и переносы."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:438",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L438"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        },
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R06.4",
+      "kind": "behavior",
+      "group": "06 · Контейнеры и CSS",
+      "title": "Переполнение",
+      "context": "Расширить · E4 · Q06, T06-4",
+      "actual": "В tests/geometry.mjs:99 измеряется overflow. Добавить классификацию источника и намеренную прокрутку.",
+      "expected": "Различать добавленное заглушкой, исходное и намеренное переполнение. Запретить глобальные min-width:0, overflow:hidden и flex-wrap:wrap для всех детей. Позиционирование сохранять в доказанном контексте. Не добавлять перекрытие страницы.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить карусель с прокруткой, absolute с relative, sticky, обрезку и дефект исходной страницы. Раздельно записать обе ширины прокрутки и причину."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:438",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L438"
+        },
+        {
+          "label": "packages/vue/source.ts:181",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/source.ts#L181"
+        },
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R07.1",
+      "kind": "behavior",
+      "group": "07 · Производительность и HMR",
+      "title": "Ленивый граф",
+      "context": "Расширить · E2 · A18, T07-1",
+      "actual": "Есть очистка и зависимости. Уточнить размеры L0–L4 и тесты вытеснения.",
+      "expected": "Начать с границ и достижимых зависимостей. Разделить кеш разрешения, AST, фактов, специализаций и модулей. TypeScript углублять по запросу. Ограничить память и очистить состояние при dispose.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить проект без границ, общий Avatar, два контекста и вытеснение. Нет глубокого обхода недостижимых модулей. Результат после очистки совпадает."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/graph.ts:232",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L232"
+        },
+        {
+          "label": "packages/vite-plugin/index.ts:311",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L311"
+        },
+        {
+          "label": "packages/vue/types.ts:73",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/types.ts#L73"
+        }
+      ]
+    },
+    {
+      "id": "R07.2",
+      "kind": "behavior",
+      "group": "07 · Производительность и HMR",
+      "title": "Инвалидация",
+      "context": "Изменить · E2 · A08, Q09, T07-2",
+      "actual": "graph.ts:232 очищает paths и сбрасывает обратные зависимости. Добавить раннюю остановку при эквивалентном результате.",
+      "expected": "Обновлять обратные связи при создании, удалении, переименовании, смене aliases, стилей и типов. Сравнивать значимые сигнатуры. При сомнении расширять инвалидацию. Отбрасывать устаревшие конкурентные результаты.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Изменить обработчик без изменения плана, затем размер дочернего элемента. Исправить синтаксическую ошибку, удалить импорт, сменить alias. Независимые планы переиспользованы."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/graph.ts:232",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L232"
+        },
+        {
+          "label": "packages/vite-plugin/index.ts:311",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L311"
+        },
+        {
+          "label": "packages/vue/types.ts:73",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/types.ts#L73"
+        }
+      ]
+    },
+    {
+      "id": "R07.3",
+      "kind": "behavior",
+      "group": "07 · Производительность и HMR",
+      "title": "Эквивалентность",
+      "context": "Расширить · E2 · A16, F14, F15, F16, Q10, T07-3",
+      "actual": "Расширить детерминизм A16 на все режимы сборки и порядок вытеснения.",
+      "expected": "Разделять окружения, дедуплицировать эквивалентные представления с учётом scopes и зависимостей. Порядок обхода, скорость CPU, прогрев и вытеснение не меняют результат. Число специализаций ограничено детерминированно.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Сравнить холодный, тёплый, без кеша, HMR, dev, production и две сборки из разных путей. Сверить нормализованный IR и изображения при одинаковых условиях."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/graph.ts:232",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L232"
+        },
+        {
+          "label": "packages/vite-plugin/index.ts:311",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L311"
+        },
+        {
+          "label": "packages/vue/types.ts:73",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/types.ts#L73"
+        }
+      ]
+    },
+    {
+      "id": "R07.4",
+      "kind": "behavior",
+      "group": "07 · Производительность и HMR",
+      "title": "Предельная стоимость",
+      "context": "Перепроверить · E2 · A12, Q04, T07-4",
+      "actual": "Старые замеры укладывались в бюджет. Повторить на новой реализации без переноса PASS.",
+      "expected": "Общие JS и CSS без Vue и представлений ≤3072 Б gzip. Медиана explicit на 500 SFC ≤+10% к базе. Собственное p95 HMR листа ≤20 мс на прогретом сервере. Ноль API измерения DOM и неиспользуемых представлений.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Выполнить методику раздела «Бюджеты», приложить сырые замеры, размеры представлений отдельно, память и попадания. Повторить Linux и Windows."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vite-plugin/graph.ts:232",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L232"
+        },
+        {
+          "label": "packages/vite-plugin/index.ts:311",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L311"
+        },
+        {
+          "label": "packages/vue/types.ts:73",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/types.ts#L73"
+        }
+      ]
+    },
+    {
+      "id": "R07.5",
+      "kind": "behavior",
+      "group": "07 · Производительность и HMR",
+      "title": "Длительная работа",
+      "context": "Добавить · E2 · T07-5",
+      "actual": "Добавить серию 1000 правок и замер остаточной памяти.",
+      "expected": "Не создавать отдельные наблюдатели для полос. Исключить повторное построение плана в render. Ограничить кеши и вести разбивку стоимости этапов. Диск и workers отложить до измерений.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "1000 правок листьев и общих модулей, сравнение с чистой сборкой. Записать размер кешей, DOM, пик и остаток памяти, p95/p99 и число полных перезагрузок."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "packages/vite-plugin/graph.ts:232",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/graph.ts#L232"
+        },
+        {
+          "label": "packages/vite-plugin/index.ts:311",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/index.ts#L311"
+        },
+        {
+          "label": "packages/vue/types.ts:73",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/types.ts#L73"
+        }
+      ]
+    },
+    {
+      "id": "R08.1",
+      "kind": "behavior",
+      "group": "08 · Безопасная деградация",
+      "title": "Политика допуска",
+      "context": "Перепроверить · E3 · A06, A11, F03, Q05, T08-1",
+      "actual": "A06 и A11 проверяли защиту и инертность. Повторить для новой проекции.",
+      "expected": "Сначала доказать допустимость отображения. Для неизвестной проверки доступа исключить обе недоказанные альтернативы и закрытые подписи. Запреты исполнения действуют при любой достоверности.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить права false и unknown, вызов функции, спорный else и незнакомый getter. Не должно быть вызовов, подписи или маркера закрытого блока."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:121",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L121"
+        },
+        {
+          "label": "packages/vite-plugin/report.ts:242",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/report.ts#L242"
+        },
+        {
+          "label": "packages/cli/index.ts:52",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/cli/index.ts#L52"
+        }
+      ]
+    },
+    {
+      "id": "R08.2",
+      "kind": "behavior",
+      "group": "08 · Безопасная деградация",
+      "title": "Локальная деградация",
+      "context": "Расширить · E3 · F01, F02, F09, F18, T08-2",
+      "actual": "При неизвестном компоненте до нейтрального блока требуется оценить доступную геометрию.",
+      "expected": "Сохранить соседей. Выбирать полную структуру, частичную, геометрию, семантическую замену или нейтральный блок в таком порядке. Неподтверждённая видимость ведёт к исключению. Ограничения применяются и к заменам.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Вставить неизвестный дочерний компонент между двумя известными, повторить с h-64 и без, затем в таблице. Проверить соседей, размер и валидность."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:121",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L121"
+        },
+        {
+          "label": "packages/vite-plugin/report.ts:242",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/report.ts#L242"
+        },
+        {
+          "label": "packages/cli/index.ts:52",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/cli/index.ts#L52"
+        }
+      ]
+    },
+    {
+      "id": "R08.3",
+      "kind": "behavior",
+      "group": "08 · Безопасная деградация",
+      "title": "Ошибки и диагностика",
+      "context": "Расширить · E3 · A17, F20, T08-3",
+      "actual": "В CLI есть explain и пороги. Добавить происхождение каждого факта и причину локальной замены.",
+      "expected": "Сохранять OSS001–OSS009 и смысл кодов выхода CLI. Указывать позицию, причину, источник факта, стратегию и совет без сырых данных. Ожидаемые оценки доступны в explain. Существенные потери видны в сводке.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить неизвестный слот, OSS004, лимит OSS005, CSS OSS006, привязку OSS007 и конфигурацию OSS008. Сверить выход 0, 1, 2 и отсутствие данных заказа."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:121",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L121"
+        },
+        {
+          "label": "packages/vite-plugin/report.ts:242",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/report.ts#L242"
+        },
+        {
+          "label": "packages/cli/index.ts:52",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/cli/index.ts#L52"
+        }
+      ]
+    },
+    {
+      "id": "R08.4",
+      "kind": "behavior",
+      "group": "08 · Безопасная деградация",
+      "title": "Восстановление",
+      "context": "Расширить · E3 · F13, T08-4",
+      "actual": "Отдельно показать результат инъекции исключений для восстановимого и небезопасного случая.",
+      "expected": "Синтаксические ошибки Vue не скрывать. Внутреннюю ошибку явно сообщить даже при безопасном восстановлении. Небезопасную трансформацию остановить. Strict меняет вердикт диагностики, но не геометрию.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Инъекция ошибки анализатора с доступной заменой и без неё. Во втором случае сборка остановлена. После исправления результат совпадает с чистым."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "packages/vue/plan.ts:121",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vue/plan.ts#L121"
+        },
+        {
+          "label": "packages/vite-plugin/report.ts:242",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/vite-plugin/report.ts#L242"
+        },
+        {
+          "label": "packages/cli/index.ts:52",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/packages/cli/index.ts#L52"
+        }
+      ]
+    },
+    {
+      "id": "R09.1",
+      "kind": "behavior",
+      "group": "09 · Лаборатория качества",
+      "title": "Независимый эталон",
+      "context": "Добавить · E1 · Q12, T09-1",
+      "actual": "Нужны сопоставление исходных узлов независимо от генератора и отрицательные мутации.",
+      "expected": "Формировать эталон из исходной разметки и загруженного DOM независимо от плана. Инструментация только в лаборатории. Не передавать измерения в генератор.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Удалить из плана аватар. Эталон всё ещё содержит его, лаборатория фиксирует потерю. В production отсутствуют тестовые идентификаторы."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        },
+        {
+          "label": "tests/lab.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/lab.mjs#L1"
+        },
+        {
+          "label": "tests/ssr.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/ssr.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R09.2",
+      "kind": "behavior",
+      "group": "09 · Лаборатория качества",
+      "title": "Шесть измерений",
+      "context": "Расширить · E1 · G10, T09-2",
+      "actual": "Есть геометрия и PerformanceObserver в tests/geometry.mjs:135. Требуется свести шесть измерений и их покрытие.",
+      "expected": "Собирать общую геометрию, пары узлов, структуру, маски, переход и регрессию. Сохранять причины несопоставленных элементов и долю покрытия.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Сравнить прямоугольник той же высоты и детализированный вариант. Первый теряет структурную полноту. В отчёте доступны исходные кадры, маски и отличия."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        },
+        {
+          "label": "tests/lab.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/lab.mjs#L1"
+        },
+        {
+          "label": "tests/ssr.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/ssr.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R09.3",
+      "kind": "behavior",
+      "group": "09 · Лаборатория качества",
+      "title": "Независимые выборки",
+      "context": "Добавить · E1 · T09-3",
+      "actual": "Заморозить независимый набор, разделить пилот и публичные примеры.",
+      "expected": "Развести разработку, валидацию и закрытый до выпуска набор. После использования для исправлений переносить пример в регрессию и пополнять контрольную выборку. Пилот ведётся локально.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Проверить хеши, отсутствие дублей и утечки профилей, отчёт 31×3 и одинаковый seed до и после. Не переносить приватные материалы в публичную CI."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        },
+        {
+          "label": "tests/lab.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/lab.mjs#L1"
+        },
+        {
+          "label": "tests/ssr.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/ssr.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R09.4",
+      "kind": "behavior",
+      "group": "09 · Лаборатория качества",
+      "title": "Правила выпуска",
+      "context": "Добавить · E1 · T09-4",
+      "actual": "Свести обязательные проверки и неопределённые результаты в отдельный вердикт готовности.",
+      "expected": "Раздельно выдавать корректность, сходство и готовность. Неполные обязательные доказательства исключают готовность. Среднее сходство не компенсирует нарушение запрета.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Подмешать закрытую ветвь при сходстве 99%, затем удалить обязательный результат. Оба выпуска заблокированы по разным причинам."
+      ],
+      "result": "NOT_RUN",
+      "links": [
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        },
+        {
+          "label": "tests/lab.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/lab.mjs#L1"
+        },
+        {
+          "label": "tests/ssr.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/ssr.mjs#L1"
+        }
+      ]
+    },
+    {
+      "id": "R09.5",
+      "kind": "behavior",
+      "group": "09 · Лаборатория качества",
+      "title": "Воспроизводимый отчёт",
+      "context": "Расширить · E1 · T09-5",
+      "actual": "Локальный прототип отчёта 1.0 не подтверждает воспроизводимый выпуск отчёта новой лабораторией.",
+      "expected": "Формировать HTML и JSON с версиями, данными запуска, отклонениями, ответственностью и историей. Каждый подтверждённый сбой регистрировать по первопричине, включая попутные исправления.",
+      "steps": [
+        "На cd32e66 проверить указанные источники и сравнить с кандидатом.",
+        "Воспроизвести одну причину на трёх ширинах. Получить одну запись с тремя доказательствами, затем отдельный ретест того же ID."
+      ],
+      "result": "OBSERVED",
+      "links": [
+        {
+          "label": "tests/geometry.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/geometry.mjs#L1"
+        },
+        {
+          "label": "tests/lab.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/lab.mjs#L1"
+        },
+        {
+          "label": "tests/ssr.mjs:1",
+          "url": "https://github.com/QahNaaRlN/ossify/blob/cd32e6691d5d134d12db1bf3bdee60a1c15ccb01/tests/ssr.mjs#L1"
+        }
+      ]
+    }
+  ]
+}

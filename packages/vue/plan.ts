@@ -1,10 +1,12 @@
+import { conditionValue, forward } from "./visibility.js";
+import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
 import type { FieldFacts } from "./types.js";
 import { parseExpression } from "@babel/parser";
 import type { RootNode, SourceLocation } from "@vue/compiler-dom";
 import {
-  estimate,
+  estimateText,
   size,
   type Node,
   type Config,
@@ -29,12 +31,33 @@ const replaced = new Set(
     " ",
   ),
 );
+function staticTarget(n: El) {
+  let target = attr(n, "is");
+  for (const p of n.props) {
+    if (p.type !== 7 || p.name !== "bind") continue;
+    if (!p.arg || p.arg.type !== 4 || !p.arg.isStatic) return "";
+    if (p.arg.content !== "is") continue;
+    if (target !== undefined || !p.exp) return "";
+    try {
+      const x = parseExpression(p.exp.loc.source);
+      if (x.type !== "StringLiteral") return "";
+      target = x.value;
+    } catch {
+      return "";
+    }
+  }
+  return target ?? "";
+}
 type Context = {
   config: Config;
   id: string;
   relative: (s: string) => string;
   resolveModule?: (spec: string, file: string) => Promise<string | undefined>;
-  resolve: (id: string, file: string) => Promise<Source | undefined>;
+  resolve: (
+    id: string,
+    file: string,
+    name?: string,
+  ) => Promise<Source | undefined>;
   warn: (s: string) => void;
   facts?: (f: Source, path: string) => Promise<FieldFacts | undefined>;
 };
@@ -47,10 +70,45 @@ export async function plan(
   // A visit represents weight rendered copies under all surrounding loops.
   const deps = new Set([relative(owner.file)]);
   let remaining = c.maxNodes;
+  const hasRules =
+    Object.keys(c.components).length > 0 ||
+    c.adapters.some((a) => a.matchComponent);
+  const fluid = new Set<Node>();
   const stack = new Set<string>();
   let visits = 0;
+  let estimatedDepth = 0;
+  let skippedCondition = false;
   let slots: Slots = new Map();
+  const environments = new WeakMap<
+    Slots,
+    NonNullable<ReturnType<typeof forward>>
+  >();
+  const supplied = new WeakMap<Slots, Record<string, SkeletonNode[]>>();
   const query = owner.inferred.get(boundary);
+  const waiting = query ? undefined : expr(boundary, "skeleton");
+  function visibility(f: Source, n: El, directiveName: string) {
+    const text = expr(n, directiveName);
+    if (!text) return;
+    const locals = f.localsAt.get(n);
+    const value = conditionValue(text, environments.get(slots), locals);
+    if (
+      value === "true" ||
+      value === "false" ||
+      !waiting ||
+      f !== owner ||
+      locals?.length
+    )
+      return value;
+    // In the target state only the entire explicit predicate is falsy.
+    // Never distribute that fact over operands, unrelated scopes or props.
+    if (text === waiting) return "false";
+    if (
+      text === "!(" + waiting + ")" ||
+      (/^[$A-Z_a-z][$\w]*$/.test(waiting) && text === "!" + waiting)
+    )
+      return "true";
+    return value;
+  }
   async function facts(f: Source, path: string, parent?: El) {
     if (parent && f.localsAt.get(parent)?.includes(path.split(".")[0])) return;
     if (!ctx.facts || !path || !/^[$\w]+(?:\??\.[$\w]+)*$/.test(path)) return;
@@ -85,6 +143,60 @@ export async function plan(
       evidence: "static",
     };
   }
+  function readsData(f: Source, n: El, path: string): boolean {
+    const list = f.listChecks.get(path);
+    if (list && !f.localsAt.get(n)?.includes(path)) {
+      const matches = (el: El): boolean => {
+        if (f.localsAt.get(el)?.includes(list)) return false;
+        const loop = expr(el, "for");
+        if (loop) return loop.split(/\s+(?:of|in)\s+/)[1]?.trim() === list;
+        return el.children.some(
+          (c) =>
+            c.type === 1 &&
+            !directive(c, "if") &&
+            !directive(c, "else-if") &&
+            !directive(c, "else") &&
+            matches(c),
+        );
+      };
+      return matches(n);
+    }
+    if (
+      !f.dataPaths.has(path) ||
+      f.localsAt.get(n)?.includes(path.split(".")[0])
+    )
+      return false;
+    function reads(value: string) {
+      const suffix = value.trim().slice(path.length);
+      return (
+        value.trim().startsWith(path) &&
+        /^\??\.[$\w]+(?:\s*\?\?\s*(?:''|""))?$/.test(suffix)
+      );
+    }
+    function visit(el: El): boolean {
+      if (f.localsAt.get(el)?.includes(path.split(".")[0])) return false;
+      if (
+        el.props.some(
+          (p) =>
+            p.type === 7 &&
+            p.name === "bind" &&
+            p.exp &&
+            reads(p.exp.loc.source),
+        )
+      )
+        return true;
+      return el.children.some((c) =>
+        c.type === 5
+          ? reads(c.content.loc.source)
+          : c.type === 1 &&
+            !directive(c, "if") &&
+            !directive(c, "else-if") &&
+            !directive(c, "else") &&
+            visit(c),
+      );
+    }
+    return visit(n);
+  }
   async function children(
     f: Source,
     nodes: RootNode["children"],
@@ -93,6 +205,7 @@ export async function plan(
   ) {
     const result: Node[] = [];
     let takeAlternative = false;
+    let absent: string | undefined;
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       if (n.type === 3) continue;
@@ -107,11 +220,29 @@ export async function plan(
       }
       if (n.type === 1) {
         const alternative = !!(directive(n, "else") || directive(n, "else-if"));
-        if (alternative && !takeAlternative) continue;
-        const condition = expr(n, alternative ? "else-if" : "if");
+        const condition = visibility(f, n, alternative ? "else-if" : "if");
+        // Only a direct predecessor requiring !data is disjoint from data.
+        const dataAlternative =
+          alternative &&
+          !!condition &&
+          (takeAlternative || absent === condition) &&
+          readsData(f, n, condition);
+        absent =
+          !alternative && condition
+            ? /^(?:[$\w]+(?:\.[$\w]+)*\s*&&\s*)?!\s*([$\w]+(?:\.[$\w]+)?)$/.exec(
+                condition,
+              )?.[1]
+            : undefined;
+        if (alternative && !takeAlternative && !dataAlternative) continue;
         takeAlternative = condition === "false";
         if (takeAlternative) continue;
-        if (alternative && condition && condition !== "true") {
+        if (
+          alternative &&
+          !dataAlternative &&
+          condition &&
+          condition !== "true"
+        ) {
+          skippedCondition = true;
           report(
             f,
             n.loc,
@@ -138,21 +269,21 @@ export async function plan(
         }
         i--;
         if (!dynamic && !length) continue;
+        const lines = parent
+          ? Number(attr(parent, "skeleton-lines")) || undefined
+          : undefined;
         const typed =
-          dynamic && !length && !(parent && attr(parent, "skeleton-width"))
+          dynamic &&
+          !length &&
+          !lines &&
+          !(parent && attr(parent, "skeleton-width"))
             ? (await facts(f, access, parent))?.literalWidth
             : undefined;
-        const widths = estimate(
+        const { widths, ruleId } = estimateText(
           field,
           !!parent && /^h[1-6]$/.test(parent.tag),
-          parent
-            ? Number(attr(parent, "skeleton-lines")) || undefined
-            : undefined,
-          typed
-            ? typed + "ch"
-            : !dynamic && !Number(parent && attr(parent, "skeleton-lines"))
-              ? length + "ch"
-              : undefined,
+          lines,
+          typed ? typed + "ch" : !dynamic && !lines ? length + "ch" : undefined,
         );
         for (const [j, w] of widths.entries()) {
           if (remaining < weight * (j ? 2 : 1)) {
@@ -167,12 +298,26 @@ export async function plan(
           line.kind = "text";
           line.classes = ["ossify-fill", "ossify-line"];
           line.style.width = w;
-          line.evidence = dynamic ? "inferred" : "static";
-          line.ruleId = typed
-            ? "type-literal"
-            : dynamic
-              ? "field-or-default"
-              : "length";
+          // A percentage alone has no intrinsic width in an empty flex item.
+          if (
+            dynamic &&
+            widths.length === 1 &&
+            w.endsWith("%") &&
+            !(
+              parent &&
+              [
+                "skeleton-width",
+                "skeleton-height",
+                "skeleton-lines",
+                "width",
+              ].some((key) => attr(parent, key) != null)
+            )
+          ) {
+            line.classes.push("ossify-fluid");
+            fluid.add(line);
+          }
+          line.evidence = lines ? "explicit" : dynamic ? "inferred" : "static";
+          line.ruleId = typed ? "type-literal" : ruleId;
           result.push(line);
           remaining -= weight;
         }
@@ -191,7 +336,13 @@ export async function plan(
     const warn = (code: string, msg: string) => report(f, n.loc, code, msg);
     if (++visits > c.maxNodes) {
       warn("OSS005", "Component expansion limit reached.");
-      return [];
+      const box = base(f, n.loc, "span");
+      box.kind = "shape";
+      box.classes = ["ossify-fill"];
+      box.ruleId = "budget";
+      box.evidence = "fallback";
+      remaining -= weight;
+      return [box];
     }
     if (
       a("skeleton-ignore") != null ||
@@ -199,9 +350,12 @@ export async function plan(
     )
       return [];
     if (n !== boundary) {
-      for (const condition of [expr(n, "if"), expr(n, "show")]) {
+      for (const type of ["if", "show"]) {
+        const condition = visibility(f, n, type);
+        if (type === "if" && condition && readsData(f, n, condition)) continue;
         if (condition === "false") return [];
         if (condition && condition !== "true") {
+          skippedCondition = true;
           warn(
             "OSS004",
             "Condition skipped. Move access guards outside the boundary.",
@@ -211,7 +365,30 @@ export async function plan(
       }
     }
     const node = base(f, n.loc, tag);
-    node.classes = (a("class") ?? "")
+    // Only unconditional string literals contribute layout. Never evaluate bindings.
+    const classes = [a("class") ?? ""];
+    for (const prop of n.props) {
+      if (
+        prop.type !== 7 ||
+        prop.name !== "bind" ||
+        prop.arg?.loc.source !== "class" ||
+        !prop.exp
+      )
+        continue;
+      try {
+        const value = parseExpression(prop.exp.loc.source);
+        for (const part of value.type === "ArrayExpression"
+          ? value.elements
+          : [value]) {
+          if (part?.type === "StringLiteral" && !/url\s*\(/i.test(part.value))
+            classes.push(part.value);
+        }
+      } catch {
+        // Unsupported expressions retain the OSS006 diagnostic below.
+      }
+    }
+    node.classes = classes
+      .join(" ")
       .split(/\s+/)
       .filter((x) => x && !c.excludeClasses?.includes(x));
     for (const prop of ["width", "height"]) {
@@ -269,8 +446,10 @@ export async function plan(
     const loop = expr(n, "for");
     if (loop && !expanded) {
       let count = Number(a("skeleton-count")) || 0;
+      let estimated = false;
       let typedCount = false;
       let adapterCount = false;
+      let literalCount = false;
       if (!count) {
         try {
           const source = parseExpression(
@@ -282,9 +461,10 @@ export async function plan(
           if (
             source.type === "ArrayExpression" &&
             !source.elements.some((x) => x?.type === "SpreadElement")
-          )
+          ) {
+            literalCount = true;
             count = source.elements.length;
-          else {
+          } else {
             const path = loop
               .split(/\s+(?:of|in)\s+/)
               .slice(1)
@@ -311,11 +491,21 @@ export async function plan(
                   )?.tupleLength
                 : undefined;
             typedCount = tuple !== undefined;
+            estimated = page === undefined && tuple === undefined;
             count = page ?? tuple ?? c.repeat.fallback;
           }
         } catch {
+          estimated = true;
           count = c.repeat.fallback;
         }
+      }
+      // Share a single fallback budget down a chain of unknown lists.
+      if (estimated && estimatedDepth && count > 1) {
+        count = 1;
+        warn(
+          "OSS005",
+          "Nested estimate limited to one item. Set skeleton-count for known lengths.",
+        );
       }
       if (!count) return [];
       if (count > c.repeat.max) {
@@ -328,26 +518,31 @@ export async function plan(
       }
       node.kind = "repeat";
       node.count = count;
-      node.evidence = adapterCount
-        ? "adapter"
-        : a("skeleton-count")
-          ? "explicit"
-          : "inferred";
-      node.ruleId = adapterCount
-        ? "adapter-page-size"
-        : typedCount
-          ? "type-tuple"
+      node.evidence = literalCount
+        ? "static"
+        : adapterCount
+          ? "adapter"
           : a("skeleton-count")
-            ? "repeat-explicit"
-            : "repeat-estimate";
+            ? "explicit"
+            : "inferred";
+      node.ruleId = literalCount
+        ? "repeat-literal"
+        : adapterCount
+          ? "adapter-page-size"
+          : typedCount
+            ? "type-tuple"
+            : a("skeleton-count")
+              ? "repeat-explicit"
+              : "repeat-estimate";
+      if (estimated) estimatedDepth++;
       node.children = await element(f, n, weight * count, true);
+      if (estimated) estimatedDepth--;
       if (!node.children.length) return [];
       return [node];
     }
-    const rule =
-      a("skeleton-shape") !== undefined
-        ? undefined
-        : await componentRule(c, f, n, ctx.resolveModule);
+    const rule = hasRules
+      ? await componentRule(c, f, n, ctx.resolveModule)
+      : undefined;
     const shape = a("skeleton-shape") ?? rule?.shape;
     if (shape === "ignore") return [];
     if (rule?.height && a("skeleton-height") === undefined)
@@ -362,16 +557,31 @@ export async function plan(
       directive(n, "html") ||
       directive(n, "text")
     ) {
-      if (
-        f.styles.some((s) =>
-          new RegExp(
-            "(^|[\\\\s,>])" + tag.replace(/[^a-zA-Z0-9-]/g, "") + "[\\\\s:{.]",
-          ).test(s.content),
-        )
-      )
+      const lostSelector = f.styles.some((s) =>
+        new RegExp(
+          "(^|[\\s,>+~{])" +
+            tag.replace(/[^a-zA-Z0-9-]/g, "") +
+            "(?=[\\s:{.#>+~,\\[])",
+        ).test(s.content),
+      );
+      if (lostSelector)
         warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
       const result = block(shape ?? "inert");
-      if (rule) {
+      if (lostSelector && node.evidence === "static") {
+        node.evidence = "inferred";
+        node.ruleId = "replaced-selector";
+      }
+      if (
+        !shape &&
+        tag === "button" &&
+        n.children.some(
+          (child) =>
+            child.type === 5 || (child.type === 2 && child.content.trim()),
+        )
+      ) {
+        node.classes.push("ossify-button");
+      }
+      if (rule && a("skeleton-shape") === undefined) {
         node.evidence = rule.project ? "explicit" : "adapter";
         node.ruleId = rule.project ? "component-rule" : "adapter-component";
       }
@@ -406,6 +616,10 @@ export async function plan(
           else (root.slotScopes ??= []).push(relative(f.file));
         }
         if (f.scoped) roots.forEach(slotted);
+        const capture = supplied.get(previous);
+        const name = a("name") ?? "default";
+        if (capture && !Object.hasOwn(capture, name))
+          capture[name] = project(roots, "references");
         return roots;
       } finally {
         slots = previous;
@@ -414,11 +628,41 @@ export async function plan(
     }
     if (tag === "template") return children(f, n.children, weight);
     if (!tags.has(tag)) {
-      const key = tag === "component" ? (a("is") ?? "") : tag;
-      const spec = f.shadowed.has(n)
-        ? undefined
-        : (f.imports.get(key) ?? f.imports.get(pascal(key)));
-      const child = spec ? await ctx.resolve(spec, f.file) : undefined;
+      const key = tag === "component" ? staticTarget(n) : tag;
+      const origin =
+        f.shadowed.has(n) ||
+        f.localsAt.get(n)?.some((name) => name === key || name === pascal(key))
+          ? undefined
+          : (f.origins.get(key) ?? f.origins.get(pascal(key)));
+      if (
+        !f.shadowed.has(n) &&
+        (!origin || origin.source === "vue") &&
+        ["Transition", "TransitionGroup"].includes(
+          origin?.exportName ?? pascal(tag),
+        ) &&
+        !a("tag") &&
+        !directive(n, "bind")
+      ) {
+        return children(f, n.children, weight);
+      }
+      let child: Source | undefined;
+      if (origin) {
+        try {
+          child = await ctx.resolve(origin.source, f.file, origin.exportName);
+        } catch (error) {
+          // Only syntax errors in dependent SFCs are eligible for OSS002.
+          // Configuration, invalid hints and resolver failures must surface.
+          if (!(error instanceof Error && error.message.startsWith("OSS009 ")))
+            throw error;
+          warn(
+            "OSS002",
+            "Cannot parse " +
+              tag +
+              ". Fix the imported component or set a component rule.",
+          );
+          return block("unknown", true);
+        }
+      }
       if (!child?.root) {
         warn(
           "OSS002",
@@ -434,7 +678,18 @@ export async function plan(
       stack.add(child.file);
       const outer = slots;
       slots = bindings(f, n, outer);
+      const props = forward(n, f, child, environments.get(outer));
+      if (props) environments.set(slots, props);
+      const contents: Record<string, SkeletonNode[]> = Object.create(null);
+      if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);
+      if (roots.length)
+        references.set(roots[0], {
+          node,
+          ref: relative(child.file),
+          size: roots.length,
+          slots: contents,
+        });
       slots = outer;
       stack.delete(child.file);
       if (roots.length === 1 && roots[0].kind !== "repeat") {
@@ -455,14 +710,99 @@ export async function plan(
     for (const k of ["colspan", "rowspan"])
       if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
         node.attrs[k] = a(k)!;
+    // Spend the last available node on a visible replacement, not an
+    // empty container whose children cannot fit. A repeat carries its weight.
+    if (
+      remaining < 2 * weight &&
+      n.children.some((child) => child.type !== 3)
+    ) {
+      warn("OSS005", "Insufficient space for descendants. Increase maxNodes.");
+      return block("budget", true);
+    }
     remaining -= weight;
     node.children = await children(f, n.children, weight, n);
+    // A non-shrinking panel can starve the flexible column on narrow cards.
+    const columns = node.children;
+    if (
+      node.classes.includes("flex") &&
+      !node.classes.includes("flex-col") &&
+      columns.length === 2 &&
+      columns.every((child) => child.classes.includes("flex-col")) &&
+      columns.some((child) => child.classes.includes("flex-1")) &&
+      columns.some((child) => child.classes.includes("shrink-0"))
+    ) {
+      node.classes.push("ossify-split");
+    }
     return [node];
+  }
+  const roots = await element(owner, boundary, 1);
+  // A guard may remove every visible descendant. Keep the guard opaque:
+  // reuse only the public outer box, never information from a skipped branch.
+  function hasDetail(node: Node): boolean {
+    return (
+      node.kind === "shape" ||
+      node.kind === "text" ||
+      node.children.some(hasDetail)
+    );
+  }
+  if (skippedCondition && !roots.some(hasDetail)) {
+    if (!roots.length) roots.push(base(owner, boundary.loc, "span"));
+    const box = roots[0];
+    if (box.kind === "container") {
+      box.classes.unshift("ossify-fill", "ossify-conditional");
+      box.ruleId = "conditional-fallback";
+      box.evidence = "fallback";
+    }
+  }
+  // Only adapt simple text fragments. Keep mixed layouts, explicit sizing,
+  // repetitions and typed estimates on their normal rendering path.
+  function textLeaf(node: Node): Node | undefined {
+    if (fluid.has(node)) return node;
+    if (
+      node.kind !== "container" ||
+      node.children.length !== 1 ||
+      !["div", "span", "p", "strong", "small", "em", "b", "i"].includes(
+        node.tag,
+      ) ||
+      Object.keys(node.style).length
+    )
+      return;
+    return textLeaf(node.children[0]);
+  }
+  if (roots.length > 1 && remaining >= 3 * roots.length + 1) {
+    const lines = roots.map(textLeaf);
+    if (lines.every((line): line is Node => !!line)) {
+      for (const [index, line] of lines.entries()) {
+        const bar = (width: string, extra: string[] = []): Node => ({
+          ...line,
+          classes: ["ossify-fill", "ossify-line", ...extra],
+          style: { width },
+          children: [],
+        });
+        const bars = [bar("100%")];
+        if (index === lines.length - 1)
+          bars.push(bar("85%", ["ossify-middle"]));
+        bars.push(bar(index === 0 ? "70%" : "55%", ["ossify-wrap"]));
+        const flow: Node = {
+          ...line,
+          kind: "container",
+          classes:
+            index === 0 ? ["ossify-flow", "ossify-heading"] : ["ossify-flow"],
+          style: {},
+          children: bars,
+        };
+        line.kind = "container";
+        line.classes = ["ossify-measure"];
+        line.ruleId = "responsive-text";
+        line.style = {};
+        line.children = [flow];
+      }
+    }
   }
   return {
     id: ctx.id,
     schemaVersion: 1,
-    roots: await element(owner, boundary, 1),
+    roots,
     dependencies: [...deps].sort(),
   };
 }
@@ -471,8 +811,19 @@ export function generate(
   plan: SkeletonPlan,
   dev = false,
   intern?: (code: string) => string,
+  binding?: string,
 ) {
   const ids = new Map<string, string>();
+  // Scope attributes are identical for all nodes belonging to one SFC.
+  // Compute them once per render, including the distinct slotted variant.
+  const scopesByCall = new Map<string, string>();
+  function scopeSpread(file: string, slot = false) {
+    if (!ids.has(file)) ids.set(file, "S" + ids.size);
+    const call = "scope(" + ids.get(file) + (slot ? ",'-s'" : "") + ")";
+    if (!scopesByCall.has(call))
+      scopesByCall.set(call, "a" + scopesByCall.size);
+    return "..." + scopesByCall.get(call);
+  }
   const q = JSON.stringify;
   function render(n: Node, root: boolean): string {
     if (n.kind === "repeat")
@@ -483,53 +834,64 @@ export function generate(
         n.children.map((x) => render(x, root)).join(",") +
         "]))"
       );
-    const scopes = [...new Set(n.scopes)].map((file) => {
-      if (!ids.has(file)) ids.set(file, "S" + ids.size);
-      return "...scope(" + ids.get(file) + ")";
-    });
-    for (const file of new Set(n.slotScopes)) {
-      if (!ids.has(file)) ids.set(file, "S" + ids.size);
-      scopes.push("...scope(" + ids.get(file) + ",'-s')");
-    }
+    const scopes = [...new Set(n.scopes)].map((file) => scopeSpread(file));
+    for (const file of new Set(n.slotScopes))
+      scopes.push(scopeSpread(file, true));
     const props = {
       ...n.attrs,
       class: n.classes.join(" "),
       style: n.style,
       ...(root ? { "aria-hidden": "true", "data-ossify": "" } : {}),
     };
-    return (
-      "h(" +
-      q(n.tag) +
-      ",{..." +
-      q(props) +
-      "," +
-      scopes.join(",") +
-      "},[" +
-      n.children.map((x) => render(x, false)).join(",") +
-      "])"
-    );
+    const serialized = q(props);
+    const attrs = scopes.length
+      ? serialized.slice(0, -1) + "," + scopes.join(",") + "}"
+      : serialized;
+    const children = n.children.length
+      ? ",[" + n.children.map((x) => render(x, false)).join(",") + "]"
+      : "";
+    return "h(" + q(n.tag) + "," + attrs + children + ")";
   }
-  const body = plan.roots.map((n) => render(n, true)).join(",");
+  const roots = plan.roots.map((n) => render(n, true)).join(",");
+  const setup = [...scopesByCall]
+    .map(([call, id]) => "const " + id + "=" + call + ";")
+    .join("");
+  const body = "{" + setup + "return [" + roots + "]}";
   // Compile equivalent render trees once. Scope owners remain live imports
   // evaluated at draw time, including in cyclic component graphs.
   if (intern) {
     const params = [...ids.values()].join(",");
-    const scopes = [...ids.values()].map((id) => id + ".__scopeId").join(",");
+    const prefix = binding ?? "";
+    const draw = prefix + "Draw";
+    const scopes = [...ids.values()]
+      .map((id) => prefix + id + ".__scopeId")
+      .join(",");
     const template = intern(
       [
         "import {h,Fragment} from 'vue'",
         "import {scope} from 'virtual:ossify-runtime'",
-        "export default (" + params + ")=>[" + body + "]",
+        "export default (" + params + ")=>" + body,
       ].join("\n"),
     );
+    const declaration = binding ? "const " + binding + "=" : "export default ";
     return [
-      "import draw from " + q(template),
-      "import 'virtual:ossify.css'",
+      "import " + draw + " from " + q(template) + ";",
+      "import 'virtual:ossify.css';",
       ...[...ids].map(
         ([file, id]) =>
-          "import " + id + " from " + q("virtual:ossify-source/" + file),
+          "import " +
+          prefix +
+          id +
+          " from " +
+          q("virtual:ossify-source/" + file).replaceAll("<", "\\u003c") +
+          ";",
       ),
-      "export default {inheritAttrs:false,render:()=>draw(" + scopes + ")}",
+      declaration +
+        "{inheritAttrs:false,render:()=>" +
+        draw +
+        "(" +
+        scopes +
+        ")};",
     ].join("\n");
   }
   return [
@@ -540,7 +902,7 @@ export function generate(
         "import " + id + " from " + q("virtual:ossify-source/" + file),
     ),
     "const scope=(c,s='')=>c.__scopeId?{[c.__scopeId+s]:''}:{}",
-    "const draw=()=>[" + body + "]",
+    "const draw=()=>" + body,
     dev
       ? `
  import {shallowRef} from 'vue'

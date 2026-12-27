@@ -32,6 +32,7 @@ async function run() {
     allowPositionals: true,
     options: {
       format: { type: "string", default: "text" },
+      explain: { type: "boolean" },
       out: { type: "string" },
       "fail-on": { type: "string", default: "error" },
       "max-fallbacks": { type: "string" },
@@ -48,11 +49,16 @@ async function run() {
       (!/^\d+$/.test(limit) || !Number.isSafeInteger(Number(limit))))
   ) {
     throw Error(
-      "Usage: ossify analyze|check [--format json [--out report.json]] [--max-fallbacks N] [--fail-on error|warning]",
+      "Usage: ossify analyze|check [--format json [--out report.json]] [--explain] [--max-fallbacks N] [--fail-on error|warning]",
     );
   }
   let plugin:
-    { api: { inspect: (resolve: Resolve) => Promise<Report> } } | undefined;
+    | {
+        api: {
+          inspect: (resolve: Resolve, explain?: boolean) => Promise<Report>;
+        };
+      }
+    | undefined;
   let report: Report | undefined;
   const entry = "virtual:ossify-analysis";
   // Only the synthetic entry is loaded. this.resolve uses the project's Vite plugins.
@@ -86,6 +92,7 @@ async function run() {
               const dep = await this.resolve(spec, file, { skipSelf: true });
               return dep?.external ? undefined : dep?.id;
             },
+            values.explain,
           );
           return "export default 0";
         },
@@ -106,6 +113,13 @@ async function run() {
     if (values.out) await save(values.out, json);
     else process.stdout.write(json);
   } else {
+    for (const d of report.explanations ?? [])
+      console.log(
+        d.origin.file + "@" + d.origin.start + "-" + d.origin.end,
+        d.ruleId,
+        d.evidence,
+        d.reason,
+      );
     for (const d of report.diagnostics)
       console.error(
         d.code,

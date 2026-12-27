@@ -1,7 +1,7 @@
 import type ts from "typescript";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import type { Source } from "./source.js";
 
 // These are the only type facts exposed to the layout rules.
@@ -75,8 +75,14 @@ export function createProvider(root: string) {
 
     bump(key);
     scripts.delete(key);
+    // TypeScript may otherwise reuse a negative module lookup from the program.
+    if (!file.endsWith(".vue")) service.cleanupSemanticCache();
   }
-  function facts(f: Source, expression: string): FieldFacts | undefined {
+  function facts(
+    f: Source,
+    expression: string,
+    watchMissing: (file: string) => void,
+  ): FieldFacts | undefined {
     if (f.setup?.lang !== "ts") return;
     const key = f.file + ".ts";
     if (!scripts.has(key)) {
@@ -93,6 +99,7 @@ export function createProvider(root: string) {
     const checker = program.getTypeChecker();
     const deps = new Set<string>();
     if (disk.fileExists(config)) deps.add(config);
+    else if (!existsSync(config)) watchMissing(config);
     // Trace only the imports reachable from this SFC, not every open script.
     function trace(sf: ts.SourceFile) {
       for (const stmt of sf.statements) {
@@ -103,6 +110,30 @@ export function createProvider(root: string) {
         const target = checker
           .getSymbolAtLocation(m)
           ?.declarations?.[0]?.getSourceFile();
+        if (!target) {
+          // Ask the same resolver for candidates, without putting absent
+          // files in the public dependency list or watching external paths.
+          t.resolveModuleName(m.text, sf.fileName, options, {
+            fileExists(candidate) {
+              if (disk.fileExists(candidate)) return true;
+              const rel = path.relative(root, candidate);
+              if (
+                !path.isAbsolute(rel) &&
+                !rel.startsWith("..") &&
+                !rel.split(path.sep).includes("node_modules") &&
+                /\.[cm]?[jt]sx?$/.test(candidate) &&
+                !existsSync(candidate)
+              ) {
+                let parent = path.dirname(candidate);
+                while (!existsSync(parent) && parent !== path.dirname(parent))
+                  parent = path.dirname(parent);
+                if (allowed(parent)) watchMissing(candidate);
+              }
+              return false;
+            },
+            readFile: disk.readFile,
+          });
+        }
         if (
           target &&
           !deps.has(target.fileName) &&

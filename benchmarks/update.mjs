@@ -1,4 +1,4 @@
-import { createServer } from "vite";
+import { createServer, normalizePath } from "vite";
 import vue from "@vitejs/plugin-vue";
 import ossify, { vueQueryAdapter } from "../dist/vite-plugin/index.js";
 import {
@@ -64,7 +64,7 @@ async function run(size, mode) {
     if (plugin) assert(skeleton, page.code);
     await request("/Row0.vue");
     if (skeleton) await request(skeleton);
-    const file = join(root, "Row0.vue");
+    const file = normalizePath(join(root, "Row0.vue"));
     const source = readFileSync(file, "utf8");
     for (let i = -3; i < 50; i++) {
       const code = source.replace(

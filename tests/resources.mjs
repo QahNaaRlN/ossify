@@ -75,6 +75,11 @@ try {
       .map(([k]) => k),
   );
   assert.equal(
+    modules.filter((k) => k.includes("virtual:ossify/")).length,
+    0,
+    "unscoped production owners should bind shared views directly",
+  );
+  assert.equal(
     modules.filter((k) => k.includes("virtual:ossify-view/")).length,
     1,
   );

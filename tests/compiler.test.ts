@@ -188,3 +188,175 @@ it("A17 strict CLI returns positions and failure codes", () => {
     rmSync(cwd, { recursive: true });
   }
 }, 20000);
+
+describe("automatic layout without a profile", () => {
+  it("keeps a neutral placeholder when guards remove all detail", async () => {
+    for (const html of [
+      '<p v-if="allowed" class="secret">{{ name }}</p>',
+      '<section><p v-if="allowed" class="secret">{{ name }}</p></section>',
+    ]) {
+      const { warnings, code } = await compile(sfc(html));
+      expect(warnings.join()).toContain("OSS004");
+      expect(code).not.toMatch(/secret|allowed/);
+      expect(code).toContain("ossify-fill");
+    }
+  });
+  it("preserves unconditional layout literals in class arrays", async () => {
+    const { code } = await compile(
+      sfc(
+        `<div :class="['flex flex-wrap gap-2', extra, admin && 'private']"><button>Label</button></div>`,
+      ),
+    );
+    expect(code).toContain("flex flex-wrap gap-2");
+    expect(code).not.toMatch(/extra|private/);
+  });
+  it("bounds the product of inferred repeat estimates", async () => {
+    const { tree } = await compile(
+      sfc(
+        '<div v-for="group in groups"><button v-for="item in group.items">Item</button></div>',
+      ),
+    );
+    const outer = tree.roots[0];
+    const inner = outer.children[0].children[0];
+    expect(outer.count).toBe(3);
+    expect(outer.count! * inner.count!).toBeLessThanOrEqual(3);
+  });
+});
+it("keeps a nullable object branch inside Transition without opening access guards", async () => {
+  const { code, warnings } = await compile(`<script setup lang="ts">
+    interface Props { item: { title: string } | null; allowed: boolean }
+    const props = defineProps<Props>()
+  </script>
+  <template><Transition>
+    <div v-if="busy && !props.item" class="wait"/>
+    <section v-else-if="props.item" class="detail">
+      <p>{{ props.item.title }}</p>
+      <aside class="private" v-if="allowed"/>
+    </section>
+  </Transition></template>`);
+  expect(code).toContain("detail");
+  expect(code).not.toMatch(/private|allowed|wait/);
+  expect(warnings.join()).toContain("OSS004");
+});
+it("unwraps Vue transitions around local content", async () => {
+  const { code } = await compile(
+    sfc(
+      '<Transition><header class="heading">{{ title }}</header></Transition>',
+    ),
+  );
+  expect(code).toContain("heading");
+});
+it("keeps lists guarded by a computed length of the same source", async () => {
+  const { code } = await compile(
+    sfc(
+      '<div v-if="hasRows"><p v-for="row in rows" class="entries">{{ row.title }}</p></div><div v-if="hasRights"><i v-for="row in rows" class="private"/></div>',
+      'import {computed} from "vue";const hasRows=computed(()=>rows.value.length>0),hasRights=computed(()=>rights.value.length>0)',
+    ),
+  );
+  expect(code).toContain("entries");
+  expect(code).not.toContain("private");
+});
+it("does not bypass an unrelated prior guard or evaluate a dynamic expression", async () => {
+  const { code, warnings } =
+    await compile(`<script setup lang="ts">const props=defineProps<{item:{title:string}|null}>()</script>
+  <template><div v-if="denied"/><p class="private" v-else-if="props.item">{{props.item.title}}</p>
+  <p v-if="check(props.item)" class="private">{{props.item.title}}</p></template>`);
+  expect(code).not.toContain("private");
+  expect(warnings.join()).toContain("OSS004");
+});
+it("T02-1 folds short-circuits and excludes both alternatives for unknown visibility", async () => {
+  const { code } = await compile(
+    sfc(`<article>
+ <p v-if="false && denied()" class="never"/> <p v-else class="fallback-ok"/>
+ <p v-if="true || denied()" class="visible-ok"/>
+ <p v-if="flag && false" class="never"/><p v-else-if="!false" class="second-ok"/>
+ <p v-if="!hasPermission" class="hidden-branch"/><p v-else class="hidden-else"/>
+ <p v-show="!(0 !== 0)" class="shown-ok"/>
+ <p v-if="hasPermission && order" class="protected"/>
+ </article>`),
+  );
+  for (const name of ["fallback-ok", "visible-ok", "second-ok", "shown-ok"])
+    expect(code).toContain(name);
+  expect(code).not.toMatch(
+    /never|hidden-branch|hidden-else|denied|protected|hasPermission/,
+  );
+});
+it("T02-1 forwards proven booleans across two components, respecting lexical scope", async () => {
+  const { code } = await compile(
+    sfc(
+      '<section><Shell :open="true"/><Shell :open="false"/></section>',
+      'import Shell from "./Shell.vue"',
+    ),
+    {
+      "./Shell.vue": sfc(
+        '<Child :expanded="props.open"/>',
+        'import Child from "./Child.vue";const props=defineProps({open:Boolean})',
+      ),
+      "./Child.vue": sfc(
+        `<article>
+ <p v-if="expanded" class="expanded-row"/><p v-else class="collapsed-row"/>
+ <div v-for="expanded in rows"><span v-if="expanded" class="ambiguous-local"/></div>
+ </article>`,
+        "defineProps({expanded:Boolean})",
+      ),
+    },
+  );
+  expect(code.match(/expanded-row/g)).toHaveLength(1);
+  expect(code.match(/collapsed-row/g)).toHaveLength(1);
+  expect(code).not.toContain("ambiguous-local");
+});
+it("does not promote undeclared attributes, spread bindings or shadowed props", async () => {
+  const { code } = await compile(
+    sfc(
+      '<section><Panel :open="true" v-bind="bag"/><Label :open="true"/><Local :open="true"/></section>',
+      'import Panel from "./Panel.vue";import Label from "./Label.vue";import Local from "./Local.vue"',
+    ),
+    {
+      "./Panel.vue": sfc(
+        '<div><p v-if="open" class="spread-secret"/></div>',
+        "defineProps({open:Boolean})",
+      ),
+      "./Label.vue": sfc(
+        '<div><p v-if="open" class="undeclared-secret"/></div>',
+      ),
+      "./Local.vue": sfc(
+        '<div><p v-if="open" class="local-secret"/></div>',
+        "defineProps({open:Boolean});const open=getValue()",
+      ),
+    },
+  );
+  expect(code).not.toMatch(/spread-secret|undeclared-secret|local-secret/);
+});
+it("T02-2 projects only the complete explicit wait in the same scope", async () => {
+  const src = read(
+    "App.vue",
+    sfc(`<article v-skeleton="loading && enabled">
+ <div v-if="loading && enabled" class="wait-only"/>
+ <h1 v-else class="success-title">Test</h1>
+ <p v-if="!(loading && enabled)" class="success-body"/>
+ <aside v-if="!loading" class="operand-leak"/>
+ <aside v-if="order && canEdit" class="closed"/>
+ <section v-for="loading in rows"><i v-if="!(loading && enabled)" class="local-leak"/></section>
+ </article>`),
+    config,
+  );
+  const result = await plan(src, src.boundaries[0], {
+    id: "one",
+    relative: (x) => x,
+    config,
+    warn: () => {},
+    resolve: async () => undefined,
+  });
+  const code = generate(result);
+  expect(code).toContain("success-title");
+  expect(code).toContain("success-body");
+  expect(code).not.toMatch(/operand-leak|local-leak|wait-only|closed|canEdit/);
+});
+it("does not mistake a falsy unknown operand for the boolean false", async () => {
+  const { code } = await compile(
+    sfc(
+      '<article><aside v-if="(x && false) === false" class="identity-leak"/><p v-else class="wrong-else"/></article>',
+    ),
+  );
+  expect(code).not.toMatch(/identity-leak|wrong-else/);
+});
