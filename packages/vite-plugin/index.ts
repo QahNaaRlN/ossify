@@ -310,7 +310,7 @@ export default function ossify(options: Options = {}): Plugin & {
     },
     handleHotUpdate: {
       order: "post",
-      handler({ file, server, modules }) {
+      async handler({ file, server, modules, read }) {
         if (file === profilePath) refreshProfiles();
         const owners = [...profiled].filter(
           ([, deps]) => file === profilePath || deps.has(file),
@@ -323,6 +323,14 @@ export default function ossify(options: Options = {}): Plugin & {
           graph.sources.delete(file);
           return;
         }
+        if (
+          !owners.length &&
+          !profilePath &&
+          !changed.has(file) &&
+          !owned.has(file) &&
+          (await graph.retainLeaf(file, read))
+        )
+          return modules;
         const affected = new Set(modules);
         for (const [owner] of owners) {
           const mod = server.moduleGraph.getModuleById(owner);

@@ -156,6 +156,8 @@ const results = [],
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const report = {
   pool,
+  clock: "2026-12-26T12:00:00Z",
+  timezone: "Europe/Moscow",
   commit: execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim(),
@@ -171,12 +173,14 @@ try {
   const tabs = [];
   for (const content of pages) {
     const tab = await browser.newPage({
+      timezoneId: report.timezone,
       offline: true,
       deviceScaleFactor: 1,
       reducedMotion: "reduce",
     });
     tab.setDefaultTimeout(5000);
     tab.on("pageerror", (e) => errors.push(e.message));
+    await tab.clock.setFixedTime(new Date(report.clock));
     await tab.setContent(content);
     await tab.waitForFunction(() => window.showExample !== undefined);
     const fonts = process.env.OSSIFY_FONT_DIR

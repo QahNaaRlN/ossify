@@ -57,6 +57,7 @@ export class Graph {
     pathHits: 0,
     inputHits: 0,
     planHits: 0,
+    retainedUpdates: 0,
     typeQueries: 0,
     services: 0,
   };
@@ -227,6 +228,75 @@ export class Graph {
       const links = this.reverse.get(file);
       links?.delete(key);
       if (!links?.size) this.reverse.delete(file);
+    }
+  }
+  // Only for dev leaf updates. A changed owner, resolver, type or profile
+  // must still use the full invalidation path. Never suppress Vue's own HMR.
+  async retainLeaf(file: string, load: () => string | Promise<string>) {
+    file = normalizePath(file);
+    const previous = this.sources.get(file);
+    if (
+      !this.live ||
+      !previous?.hash ||
+      !this.reverse.has(file) ||
+      !file.endsWith(".vue") ||
+      this.config.mode !== "explicit" ||
+      this.config.typeAnalysis === "on-demand" ||
+      this.config.adapters.length
+    )
+      return false;
+    try {
+      const [source, code] = await Promise.all([previous.promise, load()]);
+      if (this.sources.get(file) !== previous || source.boundaries.length)
+        return false;
+      const digest = hash(code);
+      if (digest !== previous.hash) {
+        // Only equal-width simple names inside static v-on bindings are
+        // irrelevant. Preserve all offsets and compare every other byte.
+        if (!source.root || code.length > 65536) return false;
+        const edits: [number, number, string][] = [];
+        function visit(nodes: NonNullable<Source["root"]>["children"]) {
+          for (const n of nodes) {
+            if (n.type !== 1) continue;
+            for (const p of n.props) {
+              if (
+                p.type !== 7 ||
+                p.name !== "on" ||
+                p.arg?.type !== 4 ||
+                !p.arg.isStatic ||
+                p.exp?.type !== 4
+              )
+                continue;
+              const { start, end, source: old } = p.exp.loc;
+              const next = code.slice(start.offset, end.offset);
+              const simple = /^[A-Za-z_$][\w$]*$/;
+              if (next !== old && simple.test(old) && simple.test(next))
+                edits.push([start.offset, end.offset, old]);
+            }
+            visit(n.children);
+          }
+        }
+        visit(source.root.children);
+        if (!edits.length) return false;
+        let cursor = 0;
+        const restored: string[] = [];
+        for (const [start, end, old] of edits) {
+          restored.push(code.slice(cursor, start), old);
+          cursor = end;
+        }
+        restored.push(code.slice(cursor));
+        if (hash(restored.join("")) !== previous.hash) return false;
+        const updated = this.parse(file, code);
+        this.remember(file, {
+          hash: digest,
+          promise: Promise.resolve(updated),
+        });
+      }
+      this.stats.retainedUpdates++;
+      return true;
+    } catch {
+      // Invalid source or a file disappearing during read is handled as usual.
+      return false;
     }
   }
   invalidate(file: string) {
