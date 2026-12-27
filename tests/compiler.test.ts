@@ -507,3 +507,17 @@ it("T05-1/3 retains bounded typography and obeys single line and clamp", async (
   ).toEqual([1, 2, 1, 1]);
   expect(tree.roots[3].style).toEqual({});
 });
+
+it("T08-2 keeps unknown cells and repeated rows inside the table", async () => {
+  const { tree } = await compile(
+    sfc(
+      '<table><tbody><tr><td>before</td><Unknown class="h-64"/><td>after</td></tr><UnknownRow v-for="row in rows"/></tbody></table><ul><UnknownItem/></ul>',
+    ),
+  );
+  const [row, repeat] = tree.roots[0].children[0].children;
+  expect(row.children.map((c) => c.tag)).toEqual(["td", "td", "td"]);
+  expect(row.children[1].classes).toContain("h-64");
+  expect(repeat.children[0].tag).toBe("tr");
+  expect(repeat.children[0].children[0].tag).toBe("td");
+  expect(tree.roots[1].children[0].tag).toBe("li");
+});
