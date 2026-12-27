@@ -735,3 +735,18 @@ describe("resolved states and unknown collections", () => {
     expect(code).not.toContain("private-");
   });
 });
+it("preserves root geometry for an opaque collection switch", async () => {
+  for (const size of ["", "h-full"]) {
+    const { code } = await compile(
+      sfc(
+        '<div v-if="rows.length" class="' +
+          size +
+          '">data</div><div v-else class="' +
+          size +
+          '">empty</div>',
+      ),
+    );
+    expect(code).toContain(size ? "ossify-envelope" : "ossify-conditional");
+    expect(code).not.toContain("ossify-collection-state");
+  }
+});

@@ -430,6 +430,7 @@ export async function plan(
           condition !== "true" &&
           !dataAlternative &&
           !readsData(f, n, condition) &&
+          nodes !== f.root?.children &&
           collectionSwitch(nodes, i)
         ) {
           const box = base(f, n.loc, "span");
