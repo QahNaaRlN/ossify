@@ -828,3 +828,37 @@ describe("separate layout and content", () => {
     expect(code).not.toContain("ossify-envelope");
   });
 });
+it("does not compute setup facts for an unconditional subtree", async () => {
+  const app = read(
+    "App.vue",
+    sfc(
+      '<Child v-skeleton="wait" :amount="total"/>',
+      'import Child from "./Child.vue";defineProps(["wait","total"])',
+    ),
+    config,
+  );
+  const child = read(
+    "Child.vue",
+    sfc("<article>{{amount}}</article>", 'defineProps(["amount"])'),
+    config,
+  );
+  let reads = 0;
+  for (const source of [app, child]) {
+    const getter = Object.getOwnPropertyDescriptor(source, "recipes")!.get!;
+    Object.defineProperty(source, "recipes", {
+      get() {
+        reads++;
+        return getter.call(source);
+      },
+    });
+  }
+  const tree = await plan(app, app.boundaries[0], {
+    id: "one",
+    relative: (x) => x,
+    config,
+    warn: () => {},
+    resolve: async () => child,
+  });
+  expect(tree.roots[0].tag).toBe("article");
+  expect(reads).toBe(0);
+});

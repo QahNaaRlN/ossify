@@ -138,10 +138,7 @@ export async function plan(
   let skippedCondition = 0;
   let allocated = owner.dedicated?.has(boundary) ?? false;
   let slots: Slots = new Map();
-  const environments = new WeakMap<
-    Slots,
-    NonNullable<ReturnType<typeof forward>>
-  >();
+  const environments = new WeakMap<Slots, () => ReturnType<typeof derive>>();
   let ownerFacts: ReturnType<typeof derive> | undefined;
   const outlets = new WeakMap<Slots, Map<string, string>>();
   const instances = new WeakMap<Slots, El>();
@@ -157,7 +154,7 @@ export async function plan(
     const text = expr(n, directiveName);
     if (!text) return;
     const locals = f.localsAt.get(n);
-    const value = conditionValue(text, environments.get(slots), locals);
+    const value = conditionValue(text, environments.get(slots)?.(), locals);
     if (
       value === "true" ||
       value === "false" ||
@@ -876,7 +873,7 @@ export async function plan(
       const name = outletName(
         f,
         n,
-        environments.get(slots),
+        environments.get(slots)?.(),
         outlets.get(slots),
       );
       if (name === undefined || slots.has("*")) {
@@ -1066,18 +1063,25 @@ export async function plan(
       }
       const lengths = nestedCounts(f, n, child);
       if (lengths?.size) counts.set(slots, lengths);
-      const props = forward(
-        n,
-        f,
-        child,
-        environments.get(outer) ??
-          (f === owner ? (ownerFacts ??= derive(owner)) : undefined),
-        n === boundary ? waiting : undefined,
-      );
-      const env = derive(child, props);
-      for (const [name, binding] of slots)
-        if (!binding.dynamic) env.set("$slots." + name, presentSlot);
-      if (env.size) environments.set(slots, env);
+      // Capture the lexical instance, not the mutable traversal cursor.
+      // Pure markup needs neither the component's setup nor its ancestors'.
+      const instanceSlots = slots;
+      let values: ReturnType<typeof derive> | undefined;
+      environments.set(instanceSlots, () => {
+        if (values) return values;
+        const props = forward(
+          n,
+          f,
+          child,
+          environments.get(outer)?.() ??
+            (f === owner ? (ownerFacts ??= derive(owner)) : undefined),
+          n === boundary ? waiting : undefined,
+        );
+        const env = derive(child, props);
+        for (const [name, binding] of instanceSlots)
+          if (!binding.dynamic) env.set("$slots." + name, presentSlot);
+        return (values = env);
+      });
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
       if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);
