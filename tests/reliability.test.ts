@@ -1,6 +1,7 @@
 import { expect, it, afterEach } from "vitest";
 import {
   mkdtempSync,
+  mkdirSync,
   writeFileSync,
   rmSync,
   readFileSync,
@@ -486,5 +487,138 @@ it("tracks imported map receivers without executing callbacks or serializing the
   graph.invalidate(root + "/stories.ts");
   put("stories.ts", "export const stories=[1,2,3,4];stories.pop()");
   expect((await compile(graph)).roots[0].children[0].count).toBe(1);
+  graph.dispose();
+});
+
+it("T04-4 renders only the proven open, supported modal as an inert panel", async () => {
+  const { root, put, compile } = fixture();
+  const dir = root + "/node_modules/vue-final-modal";
+  mkdirSync(dir + "/dist", { recursive: true });
+  put(
+    "node_modules/vue-final-modal/dist/index.es.mjs",
+    'throw Error("do not import")',
+  );
+  const manifest = "node_modules/vue-final-modal/package.json";
+  const version = (v: string) =>
+    put(
+      manifest,
+      JSON.stringify({
+        name: "vue-final-modal",
+        version: v,
+        module: "./dist/index.es.mjs",
+      }),
+    );
+  version("4.5.5");
+  const graph = new Graph(root, configure({}), true);
+  const page = root + "/Page.vue";
+  const render = async (
+    model: string,
+    setup = "",
+    versionOverride?: string,
+  ) => {
+    if (versionOverride) {
+      version(versionOverride);
+      graph.invalidate(root + "/" + manifest);
+    }
+    put(
+      "Card.vue",
+      `<script setup>import {VueFinalModal as Dialog} from "vue-final-modal";import {ref} from "vue";${setup}</script><template><Dialog ${model} :lock-scroll="true" @closed="bad()"><template #default="controls"><div class="panel-info"><p>{{ privateValue }}</p></div></template></Dialog></template>`,
+    );
+    graph.invalidate(root + "/Card.vue");
+    const id = graph.id(page, (await graph.get(page)).boundaries[0]);
+    const result = await graph.compile(
+      page,
+      0,
+      id,
+      false,
+      async (spec) =>
+        spec === "vue-final-modal"
+          ? dir + "/dist/index.es.mjs"
+          : root + "/Card.vue",
+      () => {},
+    );
+    return JSON.stringify(result.tree);
+  };
+  const open = await render(':model-value="true"');
+  expect(open).toContain("panel-info");
+  expect(open).toContain("modal-panel");
+  expect(open).not.toMatch(/lock-scroll|controls|privateValue|bad\(|teleport/i);
+  expect(
+    await render('v-model="visible"', "const visible=ref(true)"),
+  ).toContain("modal-panel");
+  for (const closed of [
+    await render(
+      'v-model="visible" :content-class="hide ()"',
+      "const visible=ref(true);function hide(){visible.value=false}",
+    ),
+    await render(
+      'v-model="visible"',
+      "const visible=ref(true);function hide(){visible.value=false}function run(){hide()}run()",
+    ),
+    await render(':model-value="false"'),
+    await render(
+      'v-model="visible"',
+      "const visible=ref(true);visible.value=false",
+    ),
+    await render(':model-value="check()"'),
+    await render(':model-value="true" v-bind="unknown"'),
+    await render(':model-value="true"', "", "5.0.0"),
+  ]) {
+    expect(closed).not.toMatch(/modal-panel|panel-info/);
+  }
+  graph.dispose();
+});
+it("tracks the origin of a scoped Field without evaluating useForm or the slot", async () => {
+  const { root, put, page } = fixture();
+  const dir = root + "/node_modules/@tanstack/vue-form";
+  mkdirSync(dir + "/dist/esm", { recursive: true });
+  put(
+    "node_modules/@tanstack/vue-form/package.json",
+    JSON.stringify({
+      name: "@tanstack/vue-form",
+      version: "0.40.4",
+      module: "dist/esm/index.js",
+    }),
+  );
+  put(
+    "node_modules/@tanstack/vue-form/dist/esm/index.js",
+    'throw Error("no load")',
+  );
+  const graph = new Graph(root, configure({}), true);
+  const id = graph.id(page, (await graph.get(page)).boundaries[0]);
+  const render = async (source: string, template: string) => {
+    put(
+      "Card.vue",
+      `<script setup>import {useForm as makeForm} from "${source}";const model=makeForm({})</script><template>${template}</template>`,
+    );
+    graph.invalidate(root + "/Card.vue");
+    return JSON.stringify(
+      (
+        await graph.compile(
+          page,
+          0,
+          id,
+          false,
+          async (spec) =>
+            spec === "./Card.vue"
+              ? root + "/Card.vue"
+              : dir + "/dist/esm/index.js",
+          () => {},
+        )
+      ).tree,
+    );
+  };
+  const field =
+    '<model.Field v-slot="{ field }"><div class="field-row"><label>{{ field.secret }}</label><input @click="bad()"/></div></model.Field>';
+  const positive = await render("@tanstack/vue-form", field);
+  expect(positive).toContain("field-row");
+  expect(positive).not.toMatch(/secret|bad\(/);
+  expect(await render("different", field)).not.toContain("field-row");
+  expect(
+    await render(
+      "@tanstack/vue-form",
+      '<div v-for="model in models">' + field + "</div>",
+    ),
+  ).not.toContain("field-row");
   graph.dispose();
 });

@@ -8,6 +8,7 @@ export type Slots = Map<
     nodes: RootNode["children"];
     outer: Slots;
     dynamic: boolean;
+    scoped?: boolean;
   }
 >;
 
@@ -35,8 +36,8 @@ export function bindings(provider: Source, component: El, outer: Slots): Slots {
       provider,
       nodes: n.children,
       outer,
+      scoped: !!d.exp,
       dynamic: !!(
-        d.exp ||
         name === "*" ||
         directive(n, "if") ||
         directive(n, "for") ||

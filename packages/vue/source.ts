@@ -1,3 +1,5 @@
+import { layoutFacts } from "./class-facts.js";
+import { initialRef } from "./modal.js";
 import { localCollections } from "./array-facts.js";
 import { propKeys } from "./visibility.js";
 import {
@@ -361,6 +363,37 @@ export function read(
   return {
     file,
     origins,
+    layoutFacts(
+      node: El,
+    ):
+      | ((expression: string, locals: readonly string[]) => string | undefined)
+      | undefined {
+      return layoutFacts(program, this, node);
+    },
+    isForm(name: string): boolean {
+      return !!program?.body.some(
+        (statement) =>
+          statement.type === "VariableDeclaration" &&
+          statement.kind === "const" &&
+          statement.declarations.some((decl) => {
+            if (
+              decl.id.type !== "Identifier" ||
+              decl.id.name !== name ||
+              decl.init?.type !== "CallExpression" ||
+              decl.init.callee.type !== "Identifier"
+            )
+              return false;
+            const origin = origins.get(decl.init.callee.name);
+            return (
+              origin?.source === "@tanstack/vue-form" &&
+              origin.exportName === "useForm"
+            );
+          }),
+      );
+    },
+    initialRef(name: string): boolean | undefined {
+      return initialRef(program, this, name);
+    },
     get collections() {
       return (collections ??= localCollections(program, setup?.content ?? ""));
     },
