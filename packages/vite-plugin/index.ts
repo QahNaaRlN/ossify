@@ -90,6 +90,7 @@ function validate(f: Source, n: El) {
 }
 export default function ossify(options: Options = {}): Plugin & {
   api: {
+    cacheSizes: () => ReturnType<Graph["sizes"]>;
     timings: Graph["timings"];
     plans: () => SkeletonPlan[];
     skeletonPlans: (mode?: Projection) => SerializedSkeletonPlan[];
@@ -99,6 +100,7 @@ export default function ossify(options: Options = {}): Plugin & {
       pathHits: number;
       inputHits: number;
       planHits: number;
+      retainedUpdates: number;
       typeQueries: number;
       services: number;
     };
@@ -187,6 +189,7 @@ export default function ossify(options: Options = {}): Plugin & {
   }
   const plugin: Plugin & {
     api: {
+      cacheSizes: () => ReturnType<Graph["sizes"]>;
       timings: Graph["timings"];
       plans: () => SkeletonPlan[];
       skeletonPlans: (mode?: Projection) => SerializedSkeletonPlan[];
@@ -200,6 +203,7 @@ export default function ossify(options: Options = {}): Plugin & {
     name: "ossify",
     enforce: "pre",
     api: {
+      cacheSizes: () => graph.sizes(),
       get timings() {
         return graph.timings;
       },
@@ -292,6 +296,8 @@ export default function ossify(options: Options = {}): Plugin & {
         entries.clear();
         owned.clear();
         changed.clear();
+        profiled.clear();
+        views.clear();
       }
     },
     watchChange(file, { event }) {

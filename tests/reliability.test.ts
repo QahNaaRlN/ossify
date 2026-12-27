@@ -309,3 +309,80 @@ it("gives explicit line counts precedence over literal type widths", async () =>
   expect(lines.map((n) => n.style.width)).toEqual(["100%", "100%", "65%"]);
   expect(lines[0].evidence).toBe("explicit");
 });
+it("invalidates unresolved local imports on recreation without touching siblings", async () => {
+  const { root, page, put } = fixture();
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  const id = graph.id(page, owner.boundaries[0]);
+  const child = root + "/Card.vue";
+  let present = true;
+  const compile = () =>
+    graph.compile(
+      page,
+      0,
+      id,
+      false,
+      async () => (present ? child : undefined),
+      () => {},
+    );
+  await compile();
+  rmSync(child);
+  present = false;
+  expect(graph.invalidate(child).has(id)).toBe(true);
+  expect((await compile()).tree.roots[0].ruleId).toBe("unknown");
+  expect(graph.invalidate(root + "/Other.vue").size).toBe(0);
+  put("Card.vue", "<template><article/></template>");
+  present = true;
+  expect(graph.invalidate(child).has(id)).toBe(true);
+  expect((await compile()).tree.roots[0].tag).toBe("article");
+});
+it("does not resurrect a disposed graph after asynchronous resolution", async () => {
+  const { root, page } = fixture();
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  let closed = false;
+  const pending = graph.compile(
+    page,
+    0,
+    graph.id(page, owner.boundaries[0]),
+    false,
+    async () => {
+      if (!closed) {
+        closed = true;
+        graph.dispose();
+      }
+      return root + "/Card.vue";
+    },
+    () => {},
+  );
+  await expect(pending).rejects.toThrow(/disposed/);
+  expect(graph.plans()).toHaveLength(0);
+  expect(graph.sources.size).toBe(0);
+});
+it("retries a stale lookup before committing an edge and tracks only the winning file", async () => {
+  const { root, put, page } = fixture();
+  put("Winner.vue", "<template><article/></template>");
+  const graph = new Graph(root, configure({}), true);
+  const owner = await graph.get(page);
+  let calls = 0;
+  const result = await graph.compile(
+    page,
+    0,
+    graph.id(page, owner.boundaries[0]),
+    false,
+    async () => {
+      if (++calls === 1) {
+        await Promise.resolve();
+        graph.invalidate(root + "/Card.vue");
+        return root + "/Card.vue";
+      }
+      return root + "/Winner.vue";
+    },
+    () => {},
+  );
+  expect(result.tree.roots[0].tag).toBe("article");
+  expect(graph.invalidate(root + "/Card.vue").size).toBe(0);
+  expect(graph.invalidate(root + "/Winner.vue").size).toBe(1);
+  graph.dispose();
+  expect(Object.values(graph.sizes()).every((n) => n === 0)).toBe(true);
+});

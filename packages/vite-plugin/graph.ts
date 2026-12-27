@@ -78,6 +78,7 @@ export class Graph {
   private inputs = new Map<string, string>();
   // Retain a bounded window of unmarked build inputs, without parsing them.
   rememberInput(file: string, code: string) {
+    this.active();
     file = normalizePath(file);
     if (this.live || this.sources.has(file) || code.length > 65536) return;
     this.inputs.set(file, code);
@@ -85,6 +86,7 @@ export class Graph {
       this.inputs.delete(this.inputs.keys().next().value!);
   }
   private physical(file: string) {
+    this.active();
     const previous = this.paths.get(file);
     if (previous) {
       this.stats.pathHits++;
@@ -109,6 +111,23 @@ export class Graph {
     return this.provider?.version;
   }
   private attempted = false;
+  private disposed = false;
+  private revision = 0;
+  private active() {
+    if (this.disposed) throw new Error("Ossify graph disposed");
+  }
+  sizes() {
+    return {
+      sources: this.sources.size,
+      inputs: this.inputs.size,
+      paths: this.paths.size,
+      relative: this.relativePaths.size,
+      plans: this.jobs.size,
+      evicted: this.unloaded.size,
+      reverse: this.reverse.size,
+      edges: [...this.reverse.values()].reduce((sum, ids) => sum + ids.size, 0),
+    };
+  }
   private signature: string;
   readonly physicalRoot: string;
   constructor(
@@ -142,6 +161,7 @@ export class Graph {
       (rel === ".." || rel.startsWith("../") || path.isAbsolute(rel))
     )
       rel = path.relative(this.physicalRoot, file).split(path.sep).join("/");
+    if (this.disposed) return rel;
     if (this.relativePaths.size >= 1024)
       this.relativePaths.delete(this.relativePaths.keys().next().value!);
     this.relativePaths.set(file, rel);
@@ -180,6 +200,7 @@ export class Graph {
     });
   }
   fromCode(file: string, code: string) {
+    this.active();
     file = normalizePath(file);
     const previous = this.sources.get(file),
       digest = hash(code);
@@ -193,6 +214,7 @@ export class Graph {
     return promise;
   }
   get(file: string): Promise<Source> {
+    this.active();
     file = normalizePath(file);
     const hit = this.sources.get(file);
     if (hit) {
@@ -300,6 +322,7 @@ export class Graph {
     }
   }
   invalidate(file: string) {
+    this.revision++;
     file = normalizePath(file);
     this.inputs.delete(file);
     this.paths.clear();
@@ -328,6 +351,7 @@ export class Graph {
     );
   }
   dispose() {
+    this.disposed = true;
     this.provider?.dispose();
     this.provider = undefined;
     this.attempted = false;
@@ -349,7 +373,9 @@ export class Graph {
   ) {
     file = normalizePath(file);
     for (;;) {
+      this.active();
       if (!this.sources.get(file)?.hash) await this.get(file);
+      this.active();
       const key = [
         this.signature,
         id,
@@ -393,7 +419,37 @@ export class Graph {
               const visited = new Set<string>();
               for (let hop = 0; hop <= 12; hop++) {
                 const t = performance.now();
-                const resolved = await resolve(spec, from);
+                // No reverse edge exists while the resolver is pending.
+                // Retry a raced lookup before accepting either a hit or a miss.
+                let resolved: string | undefined;
+                let startRevision: number;
+                do {
+                  startRevision = this.revision;
+                  resolved = await resolve(spec, from);
+                  this.active();
+                } while (startRevision !== this.revision);
+                if (!resolved && /^\.{1,2}\//.test(spec)) {
+                  const local = normalizePath(
+                    path.resolve(path.dirname(from), spec),
+                  );
+                  if (this.inside(local)) {
+                    track(local);
+                    if (!path.extname(local)) {
+                      for (const ext of [
+                        ".vue",
+                        ".ts",
+                        ".js",
+                        ".mts",
+                        ".mjs",
+                        ".cts",
+                        ".cjs",
+                      ]) {
+                        track(local + ext);
+                        track(local + "/index" + ext);
+                      }
+                    }
+                  }
+                }
                 this.timings.resolve += performance.now() - t;
                 if (
                   !resolved ||
@@ -439,6 +495,7 @@ export class Graph {
                     if (f.setup?.lang !== "ts") return;
                     const t = performance.now();
                     try {
+                      this.active();
                       if (!this.attempted) {
                         this.attempted = true;
                         this.provider = createProvider(this.physicalRoot);

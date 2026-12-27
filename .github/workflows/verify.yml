@@ -47,6 +47,7 @@ jobs:
           node tests/v2/lab.mjs --validation
           node tests/v2/hmr.mjs
           node tests/v2/cache.mjs
+          OSSIFY_EDITS=1000 node --expose-gc tests/v2/stress.mjs
       - if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
