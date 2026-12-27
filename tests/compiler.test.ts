@@ -413,3 +413,26 @@ it("T01 respects exact lengths including zero, explicit overrides and truncation
   );
   expect(tree.roots[0].count).toBe(2);
 });
+it("propagates only common nested lengths to a declared loop item prop", async () => {
+  for (const size of [2, 3]) {
+    const list = JSON.stringify([
+      { items: [1, 2] },
+      { items: Array(size).fill(1) },
+    ]);
+    const { tree } = await compile(
+      sfc(
+        '<Group v-for="group in groups" :group="group"/>',
+        'import Group from "./Group.vue";const groups=' + list,
+      ),
+      {
+        "./Group.vue": sfc(
+          '<div><p v-for="item in group.items">{{item}}</p></div>',
+          'defineProps(["group"])',
+        ),
+      },
+    );
+    const group = tree.roots[0];
+    expect(group.count).toBe(2);
+    expect(group.children[0].children[0].count).toBe(size === 2 ? 2 : 1);
+  }
+});

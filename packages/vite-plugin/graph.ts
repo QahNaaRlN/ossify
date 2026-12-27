@@ -1,3 +1,4 @@
+import { exportedCollection } from "../vue/array-facts.js";
 import { parse as parseModule } from "@babel/parser";
 import { realpathSync } from "node:fs";
 import { normalizePath } from "vite";
@@ -462,6 +463,24 @@ export class Graph {
             relative: this.rel,
             warn: (m) => warnings.push(m),
             resolveModule: resolve,
+            collection: async (spec, from, name) => {
+              const resolved = await resolve(spec, from);
+              if (
+                !resolved ||
+                !this.inside(resolved) ||
+                !/[.][cm]?[jt]s$/.test(resolved)
+              )
+                return;
+              track(resolved);
+              const target = await this.physical(resolved);
+              if (!this.inside(target)) return;
+              track(target);
+              const value = exportedCollection(
+                await readFile(target, "utf8"),
+                name,
+              );
+              if (value) return { value, file: target };
+            },
             resolve: async (spec, from, name = "default") => {
               const visited = new Set<string>();
               for (let hop = 0; hop <= 12; hop++) {
