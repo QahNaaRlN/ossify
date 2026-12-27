@@ -591,3 +591,89 @@ describe("shared conditional height", () => {
     ).toContain("ossify-envelope");
   });
 });
+describe("per-instance Vue scalar facts", () => {
+  const child = (script: string) =>
+    sfc(
+      '<p v-if="ok" class="selected">x</p><p v-else class="alternative">y</p>',
+      script,
+    );
+  const card = (props = "") =>
+    sfc("<Leaf " + props + "/>", 'import Leaf from "./Leaf.vue"');
+  const vue = 'import {ref as box,computed as derive} from "vue";';
+  const macros =
+    vue +
+    'const props=withDefaults(defineProps(),{size:"md"});const ok=derive(()=>props.size==="md")';
+  const leaf = child(macros)
+    .replace("<script setup>", '<script setup lang="ts">')
+    .replace("defineProps()", "defineProps<{size?:string}>()");
+  it("uses a primitive default only for an omitted input", async () => {
+    for (const [args, expected] of [
+      ["", "selected"],
+      ['size="lg"', "alternative"],
+      [':size="input"', ""],
+      ['v-bind="attrs"', ""],
+      [':[key]="input"', ""],
+      ['v-model="input"', ""],
+    ]) {
+      const { code } = await compile(card(args), { "./Leaf.vue": leaf });
+      expect(code.includes("selected")).toBe(expected === "selected");
+      expect(code.includes("alternative")).toBe(expected === "alternative");
+    }
+  });
+  it("propagates read-only Vue refs and computed scalars to instances independently", async () => {
+    const parent = sfc(
+      '<Leaf :size="size"/><Leaf size="sm"/>',
+      vue +
+        'import Leaf from "./Leaf.vue";const flag=box(true);const size=derive(()=>flag.value?"md":"sm")',
+    );
+    const { code } = await compile(parent, { "./Leaf.vue": leaf });
+    expect(code).toContain("selected");
+    expect(code).toContain("alternative");
+  });
+  it("supports runtime primitive defaults and computed chains", async () => {
+    const script =
+      vue +
+      "const props=defineProps({count:{type:Number,default:2}});const pair=derive(()=>props.count===2);const ok=derive(()=>pair.value)";
+    expect(
+      (await compile(card(), { "./Leaf.vue": child(script) })).code,
+    ).toContain("selected");
+  });
+  it("rejects escaping, mutable, shadowed, cyclic and executable facts", async () => {
+    for (const script of [
+      vue + "const ok=box(true);ok.value=false",
+      vue + "const ok=box(true);leak(ok)",
+      vue + "const ok=derive(()=>other.value);const other=derive(()=>ok.value)",
+      "const box=()=>true;const ok=box(true)",
+      vue + "const ok=derive(()=>{throw Error()})",
+      vue + "const props=defineProps({ok:{default:()=>true}})",
+      vue + "const ok=box(true);const alias=ok",
+      vue + "const ok=box(true);const alias=flag?ok:null;alias.value=false",
+    ]) {
+      expect((await compile(child(script))).code).not.toMatch(
+        /selected|alternative/,
+      );
+    }
+    for (const attr of ['@click="ok=false"', 'v-model="ok"', 'ref="ok"']) {
+      expect(
+        (
+          await compile(
+            child(vue + "const ok=box(true)").replace(
+              "<template>",
+              "<template><input " + attr + "/>",
+            ),
+          )
+        ).code,
+      ).not.toMatch(/selected|alternative/);
+    }
+    expect(
+      (
+        await compile(
+          sfc(
+            '<div v-for="ok in rows"><p v-if="ok" class="selected"/></div>',
+            vue + "const ok=box(true)",
+          ),
+        )
+      ).code,
+    ).not.toContain("selected");
+  });
+});

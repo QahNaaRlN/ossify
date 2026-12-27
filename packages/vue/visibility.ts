@@ -3,7 +3,7 @@ import type { Node, Program } from "@babel/types";
 import type { El, Source } from "./source.js";
 
 export const presentSlot = Symbol("present slot");
-type Scalar = boolean | number | string | null | typeof presentSlot;
+export type Scalar = boolean | number | string | null | typeof presentSlot;
 type Facts = ReadonlyMap<string, Scalar>;
 const identifier = /^[$A-Z_a-z][$\w]*$/;
 const unknown = undefined;
@@ -11,12 +11,12 @@ const unknown = undefined;
 // A known truth value need not be a known operand. For example, x && false
 // is always falsy but may evaluate to 0, so it cannot prove strict equality.
 function evaluate(
-  text: string,
+  text: string | Node,
   facts: Facts | undefined,
   locals: readonly string[] | undefined,
   truth: boolean,
 ) {
-  if (text.length > 4096) return unknown;
+  if (typeof text === "string" && text.length > 4096) return unknown;
   const lookup = (key: string, booleanOnly: boolean) => {
     if (locals?.includes(key.split(".")[0])) return;
     const value = facts?.get(key);
@@ -24,7 +24,8 @@ function evaluate(
   };
   if (text === "true" || text === "false") return text === "true";
   if (text === "null") return null;
-  if (identifier.test(text)) return lookup(text, truth);
+  if (typeof text === "string" && identifier.test(text))
+    return lookup(text, truth);
   function visit(node: Node, asTruth: boolean, depth = 0): Scalar | undefined {
     if (depth > 32) return unknown;
     const read = (n: Node, t = false) => visit(n, t, depth + 1);
@@ -59,6 +60,12 @@ function evaluate(
           return (a === b) === (node.operator === "===");
         break;
       }
+      case "ConditionalExpression": {
+        const test = read(node.test, true);
+        if (test !== unknown)
+          return read(test ? node.consequent : node.alternate, asTruth);
+        break;
+      }
       case "LogicalExpression": {
         if (node.operator === "??") break;
         const and = node.operator === "&&";
@@ -74,7 +81,10 @@ function evaluate(
     return unknown;
   }
   try {
-    return visit(parseExpression(text), truth);
+    return visit(
+      typeof text === "string" ? parseExpression(text) : text,
+      truth,
+    );
   } catch {
     return unknown;
   }
@@ -92,7 +102,10 @@ export function conditionValue(
 
 // Only declared props in a statically visible setup macro are eligible.
 // A same-name setup binding hides the shorthand but not props.field.
-export function propKeys(program?: Program) {
+export function propKeys(
+  program?: Program,
+  defaults = new Map<string, Scalar>(),
+) {
   const declared = new Map<string, string[]>(),
     hidden = new Set<string>();
   if (!program) return declared;
@@ -115,26 +128,59 @@ export function propKeys(program?: Program) {
   }
   if (hidden.has("defineProps")) return declared;
   function record(call: Node | null | undefined, owner?: string) {
+    let fallback: Node | undefined;
     if (
       call?.type === "CallExpression" &&
       call.callee.type === "Identifier" &&
       call.callee.name === "withDefaults" &&
       !hidden.has("withDefaults")
-    )
+    ) {
+      fallback = call.arguments[1];
       call = call.arguments[0];
+    }
     if (
       call?.type !== "CallExpression" ||
       call.callee.type !== "Identifier" ||
       call.callee.name !== "defineProps"
     )
       return;
+    function staticFields(object: Node | undefined) {
+      if (object?.type !== "ObjectExpression") return;
+      const result = new Map<string, Node>();
+      for (const p of object.properties) {
+        if (p.type !== "ObjectProperty" || p.computed) return;
+        const key =
+          p.key.type === "Identifier"
+            ? p.key.name
+            : p.key.type === "StringLiteral"
+              ? p.key.value
+              : undefined;
+        if (key !== undefined) result.set(key, p.value);
+      }
+      return result;
+    }
+    const arg = call.arguments[0];
+    const declaredFields = staticFields(fallback ?? arg);
     const add = (name: string) => {
+      const field = declaredFields?.get(name);
+      const v = fallback ? field : staticFields(field)?.get("default");
+      if (
+        v?.type === "BooleanLiteral" ||
+        v?.type === "NumericLiteral" ||
+        v?.type === "StringLiteral"
+      ) {
+        if (
+          v.value !== "" &&
+          v.value !== name.replace(/[A-Z]/g, (x) => "-" + x.toLowerCase())
+        )
+          defaults.set(name, v.value);
+      } else if (v?.type === "NullLiteral") defaults.set(name, null);
+
       const paths: string[] = [];
       if (!destructured && !hidden.has(name)) paths.push(name);
       if (owner) paths.push(owner + "." + name);
       declared.set(name, paths);
     };
-    const arg = call.arguments[0];
     if (arg?.type === "ObjectExpression")
       for (const p of arg.properties) {
         if (
@@ -233,5 +279,133 @@ export function forward(
       continue;
     for (const path of paths) facts.set(path, value);
   }
+  for (const [name, value] of child.defaults) {
+    if (!seen.has(name))
+      for (const path of child.propKeys.get(name) ?? []) facts.set(path, value);
+  }
   return facts.size ? facts : undefined;
+}
+
+// Extract recipes once per SFC. Keep scalar values local to the concrete
+// component instance, with separate script and template namespaces (unref).
+export function recipes(program: Program | undefined, source: Source) {
+  const entries = new Map<string, { expr: Node; reactive: boolean }>();
+  if (!program) return entries;
+  const trusted = new Set<Node>();
+  for (const statement of program.body) {
+    if (statement.type !== "VariableDeclaration" || statement.kind !== "const")
+      continue;
+    for (const d of statement.declarations) {
+      if (d.id.type !== "Identifier" || !d.init) continue;
+      const init = d.init;
+      let value: Node = init;
+      const reactive = init.type === "CallExpression";
+      if (reactive) {
+        if (init.callee.type !== "Identifier" || init.arguments.length !== 1)
+          continue;
+        const origin = source.origins.get(init.callee.name);
+        if (origin?.source !== "vue") continue;
+        value = init.arguments[0];
+        if (origin.exportName === "computed") {
+          if (
+            value.type !== "ArrowFunctionExpression" ||
+            value.async ||
+            value.params.length ||
+            value.body.type === "BlockStatement"
+          )
+            continue;
+          value = value.body;
+        } else if (origin.exportName !== "ref") continue;
+      }
+      if (entries.size >= 128) continue;
+      const reads = new Set<Node>();
+      if (!pure(value, reads)) continue;
+      for (const read of reads) trusted.add(read);
+      entries.set(d.id.name, { expr: value, reactive });
+      trusted.add(d.id);
+      // Trust only the scalar read. A bare identifier anywhere inside a
+      // pure initializer could forward the ref object itself to an alias.
+    }
+  }
+  if (![...entries.values()].some((entry) => entry.reactive)) return entries;
+  // References outside a pure initializer can escape or be written. Reject
+  // the binding even if the use appears only inside a deferred handler.
+  const reject = (name: string) => {
+    if (entries.get(name)?.reactive) entries.delete(name);
+  };
+  const pending: unknown[] = [program.body];
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object") continue;
+    const node = item as Node;
+    if (trusted.has(node)) continue;
+    if (node.type === "Identifier") reject(node.name);
+    for (const [k, v] of Object.entries(item))
+      if (k !== "loc" && typeof v === "object") pending.push(v);
+  }
+  const nodes = [...(source.root?.children ?? [])];
+  function inspect(text: string, write = false) {
+    if (write || /(?:\+\+|--|[^!=<>]=(?!=|>))/.test(text))
+      for (const name of text.match(/[$\w]+/g) ?? []) reject(name);
+  }
+  while (nodes.length) {
+    const el = nodes.pop()!;
+    if (el.type === 5) inspect(el.content.loc.source);
+    if (el.type !== 1) continue;
+    for (const p of el.props) {
+      if (p.type === 6) {
+        if (p.name === "ref" && p.value) reject(p.value.content);
+        continue;
+      }
+      if (p.exp)
+        inspect(
+          p.exp.type === 4 ? p.exp.content : p.exp.loc.source,
+          p.name === "on" || p.name === "model" || p.arg?.loc.source === "ref",
+        );
+    }
+    for (const child of el.children) nodes.push(child);
+  }
+  return entries;
+}
+function pure(n: Node, trusted: Set<Node>, depth = 0): boolean {
+  if (depth > 32) return false;
+  const sub = (v: Node) => pure(v, trusted, depth + 1);
+  switch (n.type) {
+    case "Identifier":
+    case "NullLiteral":
+    case "StringLiteral":
+    case "NumericLiteral":
+    case "BooleanLiteral":
+      return true;
+    case "MemberExpression":
+      if (n.property.type === "Identifier" && n.property.name === "value")
+        trusted.add(n);
+      return (
+        !n.computed &&
+        n.object.type === "Identifier" &&
+        n.property.type === "Identifier"
+      );
+    case "UnaryExpression":
+      return n.operator === "!" && sub(n.argument);
+    case "BinaryExpression":
+    case "LogicalExpression":
+      return sub(n.left) && sub(n.right);
+    case "ConditionalExpression":
+      return sub(n.test) && sub(n.consequent) && sub(n.alternate);
+    default:
+      return false;
+  }
+}
+export function derive(source: Source, facts = new Map<string, Scalar>()) {
+  if (!source.recipes.size) return facts;
+  const script = new Map<string, Scalar>();
+  for (const [name, value] of facts)
+    if (name.includes(".")) script.set(name, value);
+  for (const [name, { expr, reactive }] of source.recipes) {
+    const value = evaluate(expr, script, undefined, false);
+    if (value === undefined) continue;
+    script.set(reactive ? name + ".value" : name, value);
+    facts.set(name, value);
+  }
+  return facts;
 }

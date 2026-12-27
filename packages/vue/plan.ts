@@ -2,7 +2,7 @@ import { modalState } from "./modal.js";
 import { layoutValue } from "./layout.js";
 import { literal, nestedCounts, type Collection } from "./array-facts.js";
 import { columnCount } from "./collection.js";
-import { conditionValue, forward, presentSlot } from "./visibility.js";
+import { conditionValue, derive, forward, presentSlot } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
 import { bindings, type Slots } from "./slots.js";
@@ -139,6 +139,7 @@ export async function plan(
     Slots,
     NonNullable<ReturnType<typeof forward>>
   >();
+  let ownerFacts: ReturnType<typeof derive> | undefined;
   const instances = new WeakMap<Slots, El>();
   const layout = new WeakMap<
     Slots,
@@ -1103,8 +1104,14 @@ export async function plan(
       instances.set(slots, n);
       const lengths = nestedCounts(f, n, child);
       if (lengths?.size) counts.set(slots, lengths);
-      const props = forward(n, f, child, environments.get(outer));
-      const env = props ?? new Map<string, typeof presentSlot>();
+      const props = forward(
+        n,
+        f,
+        child,
+        environments.get(outer) ??
+          (f === owner ? (ownerFacts ??= derive(owner)) : undefined),
+      );
+      const env = derive(child, props);
       for (const [name, binding] of slots)
         if (!binding.dynamic) env.set("$slots." + name, presentSlot);
       if (env.size) environments.set(slots, env);

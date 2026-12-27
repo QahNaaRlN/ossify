@@ -1,7 +1,7 @@
 import { layoutFacts } from "./class-facts.js";
 import { initialRef } from "./modal.js";
 import { localCollections } from "./array-facts.js";
-import { propKeys } from "./visibility.js";
+import { propKeys, recipes, type Scalar } from "./visibility.js";
 import {
   infer,
   type Consumer,
@@ -357,6 +357,8 @@ export function read(
   boundaries.push(...inferred.keys());
   boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
   let collections: ReturnType<typeof localCollections> | undefined;
+  const defaults = new Map<string, Scalar>();
+  let expressions: ReturnType<typeof recipes> | undefined;
   let props: ReturnType<typeof propKeys> | undefined;
   let paths: ReturnType<typeof dataPaths> | undefined,
     checks: ReturnType<typeof listChecks> | undefined;
@@ -398,7 +400,14 @@ export function read(
       return (collections ??= localCollections(program, setup?.content ?? ""));
     },
     get propKeys() {
-      return (props ??= propKeys(d.script ? undefined : program));
+      return (props ??= propKeys(d.script ? undefined : program, defaults));
+    },
+    get defaults() {
+      void this.propKeys;
+      return defaults;
+    },
+    get recipes(): ReturnType<typeof recipes> {
+      return (expressions ??= recipes(d.script ? undefined : program, this));
     },
     get dataPaths() {
       return (paths ??= dataPaths(program));
