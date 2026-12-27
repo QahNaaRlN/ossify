@@ -629,3 +629,30 @@ it("tracks the origin of a scoped Field without evaluating useForm or the slot",
   ).not.toContain("field-row");
   graph.dispose();
 });
+
+it("T03 separates identical boundaries when a loop shadows setup type facts", async () => {
+  const { server, root, put, page } = fixture();
+  const row = '<p v-skeleton="busy">{{label}}</p>';
+  put(
+    "Page.vue",
+    `<script setup lang="ts">const busy=true;const label="Ready" as const;const rows=["long"]</script><template>${row}<section v-for="label in rows">${row}</section>${row}</template>`,
+  );
+  const owner = await server.get(page);
+  const ids = owner.boundaries.map((n) => server.id(page, n));
+  const widths = [];
+  for (const [i, id] of ids.entries()) {
+    const { tree } = await server.compile(
+      page,
+      i,
+      id,
+      false,
+      async () => undefined,
+      () => {},
+    );
+    widths.push(tree.roots[0].children[0].style.width);
+  }
+  expect(widths).toEqual(["5ch", "60%", "5ch"]);
+  expect(ids[0]).toBe(ids[2]);
+  expect(ids[0]).not.toBe(ids[1]);
+  server.dispose();
+});
