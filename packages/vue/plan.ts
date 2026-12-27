@@ -1,3 +1,5 @@
+import { fullSurface } from "./regions.js";
+import { fillRegion } from "./fill.js";
 import { modalState } from "./modal.js";
 import { layoutValue } from "./layout.js";
 import { literal, nestedCounts, type Collection } from "./array-facts.js";
@@ -52,7 +54,7 @@ function staticTarget(n: El) {
   }
   return target ?? "";
 }
-type Context = {
+export type Context = {
   config: Config;
   id: string;
   relative: (s: string) => string;
@@ -134,6 +136,7 @@ export async function plan(
   let visits = 0;
   let estimatedDepth = 0;
   let skippedCondition = 0;
+  let allocated = owner.dedicated.has(boundary);
   let slots: Slots = new Map();
   const environments = new WeakMap<
     Slots,
@@ -208,109 +211,6 @@ export async function plan(
     };
   }
 
-  // Only intersect public geometry. Never lower the children of a hidden arm.
-  async function fillsParent(f: Source) {
-    const visible = (source: Source) =>
-      source.root!.children.filter(
-        (n) => n.type !== 3 && !(n.type === 2 && !n.content.trim()),
-      );
-    const arms = visible(f);
-    if (arms.length < 2 || arms.length > remaining || arms.length > 32)
-      return false;
-    const native = (n: El) =>
-      [
-        "div",
-        "section",
-        "article",
-        "main",
-        "aside",
-        "header",
-        "footer",
-        "nav",
-      ].includes(n.tag);
-    const unsafe = (n: El) =>
-      n.props.some(
-        (p) =>
-          p.type === 7 &&
-          !(
-            ["if", "else", "else-if", "on"].includes(p.name) ||
-            (p.name === "bind" &&
-              p.arg?.type === 4 &&
-              p.arg.isStatic &&
-              !["class", "style", "hidden", "is"].includes(p.arg.content))
-          ),
-      ) || attr(n, "hidden") !== undefined;
-    const full = (n: El) => {
-      const classes = (attr(n, "class") ?? "").split(/\s+/);
-      const style = attr(n, "style")?.trim();
-      if (
-        classes.some(
-          (x) =>
-            x !== "h-full" &&
-            x !== "min-h-0" &&
-            /(?:^|:)(?:!?(?:(?:max-|min-)?h-|size-|hidden$|absolute$|fixed$|m[tyb]?-)|\[)/.test(
-              x,
-            ),
-        )
-      )
-        return false;
-      if (style) return /^height\s*:\s*100%\s*;?$/i.test(style);
-      return (
-        classes.includes("h-full") && !c.excludeClasses?.includes("h-full")
-      );
-    };
-    const imports = [];
-    for (const [i, n] of arms.entries()) {
-      if (
-        n.type !== 1 ||
-        !directive(n, !i ? "if" : i === arms.length - 1 ? "else" : "else-if") ||
-        unsafe(n)
-      )
-        return false;
-      if (native(n)) {
-        if (!full(n)) return false;
-        continue;
-      }
-      const key = pascal(n.tag);
-      const origin = f.origins.get(n.tag) ?? f.origins.get(key);
-      if (
-        !origin ||
-        !/^\.{1,2}\//.test(origin.source) ||
-        !origin.source.endsWith(".vue") ||
-        f.shadowed.has(n) ||
-        f.localsAt.get(n)?.some((x) => x === key || x === n.tag) ||
-        attr(n, "class") !== undefined ||
-        attr(n, "style") !== undefined ||
-        stack.size >= c.maxDepth
-      )
-        return false;
-      imports.push(origin);
-    }
-    if (imports.length === arms.length) return false;
-    for (const origin of imports) {
-      let source;
-      try {
-        source = await ctx.resolve(origin.source, f.file, origin.exportName);
-      } catch (e) {
-        if (e instanceof Error && e.message.startsWith("OSS009 ")) return false;
-        throw e;
-      }
-      if (!source?.root || stack.has(source.file)) return false;
-      deps.add(relative(source.file));
-      const nodes = visible(source),
-        root = nodes[0];
-      if (
-        nodes.length !== 1 ||
-        root.type !== 1 ||
-        !native(root) ||
-        unsafe(root) ||
-        directive(root, "if") ||
-        !full(root)
-      )
-        return false;
-    }
-    return true;
-  }
   function readsData(f: Source, n: El, path: string): boolean {
     const list = f.listChecks.get(path);
     if (list && !f.localsAt.get(n)?.includes(path)) {
@@ -1181,16 +1081,8 @@ export async function plan(
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
       if (slots.size) supplied.set(slots, contents);
       const roots = await children(child, child.root.children, weight);
-      if (
-        n === boundary &&
-        !roots.length &&
-        skippedCondition &&
-        (await fillsParent(child))
-      ) {
-        const shell = base(f, n.loc, "span");
-        shell.classes.push("ossify-envelope");
-        roots.push(shell);
-      }
+      if (n === boundary && !roots.length && skippedCondition && !allocated)
+        allocated = await fullSurface(child, ctx, stack, deps, remaining);
       if (roots.length)
         references.set(roots[0], {
           node,
@@ -1281,6 +1173,7 @@ export async function plan(
       box.evidence = "fallback";
     }
   }
+  fillRegion(roots, allocated);
   // Only adapt simple text fragments. Keep mixed layouts, explicit sizing,
   // repetitions and typed estimates on their normal rendering path.
   function textLeaf(node: Node): Node | undefined {

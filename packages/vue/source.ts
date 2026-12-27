@@ -173,6 +173,30 @@ function dataPaths(program?: Program) {
   }
   return paths;
 }
+// A native host with a single flow child can delegate percentage
+// resolution to CSS. A fragment, component or slot owns no such box.
+function dedicatedChild(host: El) {
+  if (
+    ![
+      "div",
+      "article",
+      "main",
+      "section",
+      "aside",
+      "header",
+      "footer",
+      "nav",
+    ].includes(host.tag)
+  )
+    return;
+  const nodes = host.children.filter(
+    (n) => n.type !== 3 && (n.type !== 2 || n.content.trim()),
+  );
+  const child = nodes[0];
+  if (nodes.length === 1 && child.type === 1 && !directive(child, "for"))
+    return child;
+}
+
 export function read(
   file: string,
   code: string,
@@ -241,6 +265,7 @@ export function read(
   const hints: SourceLocation[] = [];
   const boundaries: El[] = [];
   const shadowed = new WeakSet<El>();
+  const dedicated = new WeakSet<El>();
   const localsAt = new WeakMap<El, string[]>();
   function visit(
     nodes: RootNode["children"],
@@ -250,6 +275,8 @@ export function read(
   ) {
     for (const n of nodes) {
       if (n.type !== 1) continue;
+      const child = dedicatedChild(n);
+      if (child) dedicated.add(child);
       const scope =
         directive(n, "for") || directive(n, "slot")
           ? [
@@ -473,6 +500,7 @@ export function read(
     skipped,
     root,
     shadowed,
+    dedicated,
     localsAt,
     imports,
     hints,

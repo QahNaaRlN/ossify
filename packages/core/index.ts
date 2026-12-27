@@ -274,8 +274,17 @@ export const css = (motion: string) => `
 :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
 :where(.ossify-conditional){display:block;height:auto;min-height:1em}
 :where(.ossify-conditional):empty::before{content:"";display:block;height:1em;flex:none}
-:where(.ossify-envelope){height:100%;min-height:0;overflow:hidden}
-:where(.ossify-envelope):empty::before{max-height:100%}
+:where(.ossify-envelope:only-child){height:100%;min-height:0;overflow:hidden}
+:where(.ossify-envelope:only-child):empty::before{max-height:100%}
+:where(.ossify-region:only-child){height:100%;min-height:0}
+:where(.ossify-stack-body){flex:1 1 auto;min-height:0;height:calc(1lh + 1em)}
+@supports (mask-size:100% round(down,100%,1em)){
+:where(.ossify-bands,.ossify-stack-body){
+mask-image:repeating-linear-gradient(transparent 0 .1em,#000 .1em .9em,transparent .9em 1.5em);
+mask-repeat:no-repeat;
+mask-size:100% round(down,100% + .5em,1.5em)
+}
+}
 :where([data-ossify] :has(> .ossify-line)){max-inline-size:100%}
 :where(.ossify-input){width:20ch;height:calc(1lh + 6px)}
 :where(.ossify-button){height:auto;width:auto}

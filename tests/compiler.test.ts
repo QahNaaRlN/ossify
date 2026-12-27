@@ -810,3 +810,21 @@ describe("named model slots", () => {
     }
   });
 });
+describe("separate layout and content", () => {
+  it("reserves the public panel across loading and error branches without selecting either", async () => {
+    const panel = sfc(
+      '<Spinner v-if="pending"/><div v-else-if="error" class="private-error"/><div v-else-if="items.length" class="h-full private-list"/><div v-else class="h-full min-h-screen private-empty"/>',
+    );
+    const { code } = await compile(panel);
+    expect(code).toContain("ossify-envelope");
+    expect(code).not.toContain("private-");
+  });
+  it("does not promote a card on evidence from only one state", async () => {
+    const { code } = await compile(
+      sfc(
+        '<div v-if="pending"/><div v-else-if="items.length" class="h-full"/><article v-else class="h-auto"/>',
+      ),
+    );
+    expect(code).not.toContain("ossify-envelope");
+  });
+});
