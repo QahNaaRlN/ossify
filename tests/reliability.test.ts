@@ -662,3 +662,69 @@ it("T03 separates identical boundaries when a loop shadows setup type facts", as
   expect(ids[0]).not.toBe(ids[1]);
   server.dispose();
 });
+it("F20 explains generated table structure and the nested fallback", async () => {
+  const { root, put } = fixture();
+  put(
+    "vite.config.js",
+    'import ossify from "../dist/vite-plugin/index.js";export default {plugins:[ossify()]}',
+  );
+  put(
+    "Table.vue",
+    '<script setup>const busy=true</script>\n<template><section v-skeleton="busy"><table><Unknown/></table></section></template>',
+  );
+  const run = spawnSync(
+    process.execPath,
+    ["../dist/cli/index.js", "analyze", "--explain", "--format", "json"],
+    { cwd: root, encoding: "utf8" },
+  );
+  expect(run.status, run.stderr).toBe(0);
+  const report = JSON.parse(run.stdout);
+  expect(report.diagnostics).toContainEqual(
+    expect.objectContaining({ code: "OSS002", file: "Table.vue", line: 2 }),
+  );
+  for (const [ruleId, reason] of [
+    ["table-fallback", "table structure"],
+    ["unknown", "local component"],
+  ]) {
+    expect(report.explanations).toContainEqual(
+      expect.objectContaining({
+        origin: expect.objectContaining({ file: "Table.vue" }),
+        ruleId,
+        evidence: "fallback",
+        reason: expect.stringContaining(reason),
+      }),
+    );
+  }
+}, 30000);
+it("only skips source maps for builds with sourcemap disabled", async () => {
+  const { root, page } = fixture();
+  const code = readFileSync(page, "utf8");
+  const outputs = new Set<string>();
+  for (const [command, sourcemap] of [
+    ["serve", false],
+    ["build", true],
+    ["build", "inline"],
+    ["build", "hidden"],
+    ["build", false],
+  ] as const) {
+    const plugin = ossify();
+    (plugin.configResolved as Function)({
+      root,
+      command,
+      resolve: { alias: [] },
+      build: { outDir: "dist", sourcemap },
+    });
+    const transform =
+      typeof plugin.transform === "function"
+        ? plugin.transform
+        : plugin.transform!.handler;
+    const result = await (transform as Function).call({}, code, page);
+    outputs.add(result.code);
+    if (command === "build" && !sourcemap) expect(result.map).toBeNull();
+    else {
+      expect(result.map.sourcesContent).toEqual([code]);
+      expect(result.map.mappings.length).toBeGreaterThan(0);
+    }
+  }
+  expect(outputs.size).toBe(1);
+});

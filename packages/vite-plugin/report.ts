@@ -248,6 +248,8 @@ const reasons: Record<string, string> = {
   unknown: "Use one block because no local component could be analyzed.",
   depth: "Stop at a recursive edge or the depth limit.",
   "dynamic-slot": "Use a block for an unresolved slot.",
+  "table-fallback":
+    "Add valid table structure around a local placeholder within the node budget.",
   "conditional-fallback": "Reserve space for omitted conditional content.",
   inert: "Replace interactive or external content with an inert shape.",
 };
