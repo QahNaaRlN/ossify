@@ -1,3 +1,4 @@
+import { columnCount } from "./collection.js";
 import { conditionValue, forward } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
@@ -251,7 +252,7 @@ export async function plan(
           );
           continue;
         }
-        result.push(...(await element(f, n, weight)));
+        result.push(...(await element(f, n, weight, false, parent)));
       } else if (n.type === 2 || n.type === 5) {
         let access = "",
           field = "",
@@ -330,6 +331,7 @@ export async function plan(
     n: El,
     weight: number,
     expanded = false,
+    parent?: El,
   ): Promise<Node[]> {
     const a = (key: string) => attr(n, key);
     const tag = n.tag;
@@ -406,6 +408,11 @@ export async function plan(
         !node.style[k]
       )
         node.style[k] = v;
+      if (
+        (k === "display" && /^(?:inline-)?(?:grid|flex)$/.test(v)) ||
+        (k === "flex-direction" && /^(?:row|column)(?:-reverse)?$/.test(v))
+      )
+        node.style[k] = v;
       if (k === "aspect-ratio" && /^\d+\s*\/\s*\d+$/.test(v)) node.style[k] = v;
     }
     if (
@@ -477,28 +484,22 @@ export async function plan(
               [query.prop, "props." + query.prop].includes(path)
                 ? query.pageSize
                 : undefined;
-            adapterCount = page !== undefined;
-            const tuple =
-              page === undefined
-                ? (
-                    await facts(
-                      f,
-                      loop
-                        .split(/\s+(?:of|in)\s+/)
-                        .slice(1)
-                        .join(" "),
-                    )
-                  )?.tupleLength
-                : undefined;
+            const tuple = (await facts(f, path, n))?.tupleLength;
             typedCount = tuple !== undefined;
-            estimated = page === undefined && tuple === undefined;
-            count = page ?? tuple ?? c.repeat.fallback;
+            adapterCount = !typedCount && page !== undefined;
+            estimated = !typedCount && !adapterCount;
+            count = tuple ?? page ?? c.repeat.fallback;
           }
         } catch {
           estimated = true;
           count = c.repeat.fallback;
         }
       }
+      const capacity =
+        estimated && c.automaticRepeat && !estimatedDepth
+          ? columnCount(parent, n)
+          : undefined;
+      if (capacity !== undefined) count = capacity;
       // Share a single fallback budget down a chain of unknown lists.
       if (estimated && estimatedDepth && count > 1) {
         count = 1;
@@ -508,9 +509,10 @@ export async function plan(
         );
       }
       if (!count) return [];
-      if (count > c.repeat.max) {
+      const limit = Math.max(1, Math.floor(c.repeat.max / weight));
+      if (count > limit) {
         warn("OSS005", "List limited to repeat.max.");
-        count = c.repeat.max;
+        count = limit;
       }
       if (count > Math.floor(remaining / weight)) {
         warn("OSS005", "Reduce nested repeats.");
@@ -533,7 +535,11 @@ export async function plan(
             ? "type-tuple"
             : a("skeleton-count")
               ? "repeat-explicit"
-              : "repeat-estimate";
+              : capacity !== undefined
+                ? "repeat-fill"
+                : c.automaticRepeat
+                  ? "repeat-single"
+                  : "repeat-estimate";
       if (estimated) estimatedDepth++;
       node.children = await element(f, n, weight * count, true);
       if (estimated) estimatedDepth--;

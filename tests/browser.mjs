@@ -23,7 +23,9 @@ writeFileSync(
 <aside v-skeleton="true" class="extra">
 <table><tbody><tr v-for="i in [1,2]"><td colspan="2">{{i}}</td></tr></tbody></table>
 <form><input name="secret"><a href="/unused">link</a><iframe src="/trap"/></form>
-</aside>
+<div class="column-tests">
+${["136px", "135px", "39px", "0px", "auto"].map((height) => `<div style="display:flex;flex-direction:column;gap:8px;height:${height}"><div v-for="row in rows" :key="row.id" style="height:40px">{{row.title}}</div></div>`).join("")}
+</div></aside>
 </main>`,
   ),
 );
@@ -64,12 +66,33 @@ async function run(dev) {
       await extra.locator("form,input,a,iframe,[src],[href]").count(),
       0,
     );
+    for (const width of [375, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      const measured = await extra
+        .locator(".column-tests > div")
+        .evaluateAll((nodes) =>
+          nodes.map((el) => ({
+            rows: el.children.length,
+            overflow: el.scrollHeight > el.clientHeight,
+            offsets: [...el.children].map(
+              (c) =>
+                c.getBoundingClientRect().top - el.getBoundingClientRect().top,
+            ),
+          })),
+        );
+      assert.deepEqual(
+        measured.map((x) => x.rows),
+        [3, 2, 0, 0, 1],
+      );
+      assert.deepEqual(measured[0].offsets, [0, 48, 96]);
+      assert(!measured.some((x) => x.overflow));
+    }
     await count(0);
     assert.equal(
       await sk.locator("img,button,input,[href],[tabindex],[src],[id]").count(),
       0,
     );
-    assert.equal(await sk.locator("li").count(), 3);
+    assert.equal(await sk.locator("li").count(), 1);
     assert.equal(
       await sk
         .locator(".avatar")

@@ -48,7 +48,8 @@ export function configure(opts: Options) {
     unknownComponent: "block",
     components: {},
     ...opts,
-    repeat: { max: 24, fallback: 3, ...opts.repeat },
+    repeat: { max: 24, fallback: 1, ...opts.repeat },
+    automaticRepeat: opts.repeat?.fallback === undefined,
   };
   if (
     Object.keys(opts).some(

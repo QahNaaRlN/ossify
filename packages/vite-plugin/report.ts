@@ -230,6 +230,9 @@ const reasons: Record<string, string> = {
   "adapter-page-size": "Use the page size reported by the query adapter.",
   "type-tuple": "Use the inferred tuple length.",
   "repeat-explicit": "Use the explicit repeat count.",
+  "repeat-single":
+    "Show one representative when the collection length is unknown.",
+  "repeat-fill": "Fit complete rows in an independently sized column.",
   "repeat-estimate":
     "Use the configured fallback count within the remaining repeat budget.",
   "component-rule": "Use the configured component shape and dimensions.",
