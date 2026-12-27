@@ -137,6 +137,24 @@ try {
       const expected = height === "auto" ? 16 : height;
       assert.deepEqual(actual, [expected, width, expected]);
     }
+  // Check inner clipping even when an outer panel hides overflow.
+  for (const width of [239, 480]) {
+    const rect = await page.evaluate((w) => {
+      const column = document.createElement("div");
+      column.style.cssText =
+        "display:flex;flex-direction:column;align-items:flex-start;width:" +
+        w +
+        "px";
+      column.setAttribute("data-ossify", "");
+      column.innerHTML =
+        '<h2><span class="ossify-line ossify-fill" style="width:348px"></span></h2>';
+      document.body.append(column);
+      const size = column.querySelector("span").offsetWidth;
+      column.remove();
+      return size;
+    }, width);
+    assert.equal(rect, Math.min(width, 348));
+  }
   const result = await page.evaluate(async () => {
     const get = () => [
       ...document.querySelectorAll(".plugin > div[data-ossify]"),
