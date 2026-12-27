@@ -401,6 +401,18 @@ export async function plan(
                 line.style["max-height"] = limit + "lh";
             }
           }
+          // Flex and grid turn a lone text run into an anonymous item.
+          // Reserve the inherited line box independently of the painted bar.
+          if (
+            parent &&
+            nodes.length === 1 &&
+            !lines &&
+            widths.length === 1 &&
+            !dynamic &&
+            !line.classes.includes("ossify-token") &&
+            !attr(parent, "skeleton-height")
+          )
+            line.classes.push("ossify-run");
           // A percentage alone has no intrinsic width in an empty flex item.
           if (
             dynamic &&

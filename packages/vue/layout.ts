@@ -8,6 +8,8 @@ const keywords: Record<string, RegExp> = {
   "white-space": /^(?:normal|nowrap|pre|pre-line|pre-wrap|break-spaces)$/,
   "word-break": /^(?:normal|break-all|keep-all|break-word)$/,
   "overflow-wrap": /^(?:normal|anywhere|break-word)$/,
+  // Literal metrics with a generic family only. No font resources or functions.
+  font: /^(?:(?:normal|bold|[1-9]00)\s+)?(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)(?:\s*\/\s*(?:normal|(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)?))?\s+(?:sans-serif|serif|monospace|system-ui)$/,
   "font-size": /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)$/,
   "font-weight": /^(?:normal|bold|[1-9]00)$/,
   "line-height": /^(?:normal|(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em|%)?)$/,
