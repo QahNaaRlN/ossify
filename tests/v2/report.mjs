@@ -89,35 +89,43 @@ export function publicReport(dir, report) {
         views: [],
       });
     const { geometry: g, transition, masks, loading, reference, key } = row;
-    groups
-      .get(name)
-      .views.push({
-        size: width + "×900 " + theme,
-        result: "OBSERVED",
-        note:
-          note(
-            g.heightDelta,
-            transition.cls,
-            loading.boxes.overflow || reference.boxes.overflow,
-            masks.iou,
-          ) +
-          " Совпало опорных областей " +
-          g.pairs +
-          "/" +
-          g.expected +
-          ". Смещение соседа " +
-          g.sentinelShift.toFixed(2) +
-          " px. Готовый кадр " +
-          (row.sameReadyPixels ? "совпал." : "различается."),
-        screen: key + "-loading.png",
-        reference: key + "-reference.png",
-        diff: key + "-diff.png",
-      });
+    groups.get(name).views.push({
+      size: width + "×900 " + theme,
+      result: "OBSERVED",
+      note:
+        note(
+          g.heightDelta,
+          transition.cls,
+          loading.boxes.overflow || reference.boxes.overflow,
+          masks.iou,
+        ) +
+        " Исходные группы " +
+        row.structure.pairs.length +
+        " пар, пропусков " +
+        row.structure.missing.length +
+        ", лишних " +
+        row.structure.extra.length +
+        ", разниц кратности " +
+        row.structure.counts.length +
+        ". F1 " +
+        (row.structure.f1?.toFixed(3) ?? "н/д") +
+        ". Совпало опорных областей " +
+        g.pairs +
+        "/" +
+        g.expected +
+        ". Смещение соседа " +
+        g.sentinelShift.toFixed(2) +
+        " px. Готовый кадр " +
+        (row.sameReadyPixels ? "совпал." : "различается."),
+      screen: key + "-loading.png",
+      reference: key + "-reference.png",
+      diff: key + "-diff.png",
+    });
   }
   writeReport(dir, {
     schema: "qa-report/1",
     project: "Ossify",
-    title: "E1 · Независимый эталон",
+    title: "E1 · Независимый эталон · " + report.pool,
     context:
       report.commit +
       " · " +

@@ -1,3 +1,4 @@
+import { mark, collect, compare } from "./origins.mjs";
 import { publicReport } from "./report.mjs";
 import { build } from "vite";
 import vue from "@vitejs/plugin-vue";
@@ -10,28 +11,51 @@ import assert from "node:assert/strict";
 import ossify from "../../dist/vite-plugin/index.js";
 import { inspect, paired, mutations } from "./signals.mjs";
 import { measure, startTransition, compareMasks } from "./measure.mjs";
-const dir = "artifacts/v2";
+const datasets = JSON.parse(readFileSync("docs/v2/datasets.json", "utf8"));
+const pool = process.argv.includes("--holdout")
+  ? "holdout"
+  : process.argv.includes("--validation")
+    ? "validation"
+    : "development";
+const input =
+  pool === "holdout" ? process.env.OSSIFY_HOLDOUT : "tests/v2/validation";
+const basic = pool === "development";
+const dir = "artifacts/v2" + (basic ? "" : "/" + pool);
 mkdirSync(dir, { recursive: true });
 const save = (name, data) => writeFileSync(dir + "/" + name, data);
-const cases = [
-  [0, "card", [".product", ".photo", ".details", ".buy", ".primary"]],
-  [
-    1,
-    "grid",
-    [".catalog", ".product", ".photo", ".details", ".buy", ".primary"],
-  ],
-  [2, "table", [".users", "table", "thead", "tbody", "tbody tr", "tbody td"]],
-  [3, "profile", [".profile", ".banner", ".large", ".metrics", ".wide"]],
-  [6, "form", [".editor", ".fieldGroup", ".field", ".wide"]],
-  [
-    7,
-    "nested",
-    [".project", ".group", ".group ul", ".group li", ".group .face"],
-  ],
-];
+const cases = basic
+  ? [
+      [0, "card", [".product", ".photo", ".details", ".buy", ".primary"]],
+      [
+        1,
+        "grid",
+        [".catalog", ".product", ".photo", ".details", ".buy", ".primary"],
+      ],
+      [
+        2,
+        "table",
+        [".users", "table", "thead", "tbody", "tbody tr", "tbody td"],
+      ],
+      [3, "profile", [".profile", ".banner", ".large", ".metrics", ".wide"]],
+      [6, "form", [".editor", ".fieldGroup", ".field", ".wide"]],
+      [
+        7,
+        "nested",
+        [".project", ".group", ".group ul", ".group li", ".group .face"],
+      ],
+    ]
+  : Object.keys(datasets[pool]).map((f, i) => [
+      i,
+      f.slice(0, -4).toLowerCase(),
+      [":scope > :first-child"],
+    ]);
 // Remove manual geometry hints from both builds. The oracle never loads the plugin.
 const root = resolve(dir, "sources");
 mkdirSync(root, { recursive: true });
+const marked = resolve(dir, "marked"),
+  catalog = {};
+mkdirSync(marked, { recursive: true });
+
 for (const file of readdirSync("playground").filter((f) =>
   /\.(vue|ts|css)$/.test(f),
 )) {
@@ -41,6 +65,10 @@ for (const file of readdirSync("playground").filter((f) =>
   );
   assert(!/\bskeleton-[a-z]+\s*=/.test(source), file + " still uses hints");
   writeFileSync(resolve(root, file), source);
+  writeFileSync(
+    resolve(marked, file),
+    file.endsWith(".vue") ? mark(file, source, catalog) : source,
+  );
 }
 writeFileSync(
   resolve(root, "entry.js"),
@@ -49,7 +77,41 @@ writeFileSync(
     "./",
   ),
 );
-async function bundle(reference) {
+if (!basic) {
+  const files = Object.keys(datasets[pool]);
+  assert(input, "OSSIFY_HOLDOUT must point to the sealed sources");
+  let imports = '<script setup>defineProps(["loading","example"])\n';
+  let template = "<template>";
+  for (const [i, f] of files.entries()) {
+    const source = readFileSync(resolve(input, f), "utf8").replaceAll(
+      "\r\n",
+      "\n",
+    );
+    assert.equal(
+      createHash("sha256").update(source).digest("hex"),
+      datasets[pool][f],
+    );
+    imports += "import Case" + i + ' from "./' + f + '"\n';
+    template +=
+      '<template v-if="example === ' +
+      i +
+      '"><Case' +
+      i +
+      ' v-skeleton="loading" /></template>';
+    writeFileSync(resolve(root, f), source);
+    writeFileSync(resolve(marked, f), mark(f, source, catalog));
+  }
+  for (const d of [root, marked])
+    writeFileSync(
+      resolve(d, "Sample.vue"),
+      imports + "</script>" + template + "</template>",
+    );
+}
+writeFileSync(
+  resolve(marked, "entry.js"),
+  readFileSync(resolve(root, "entry.js")),
+);
+async function bundle(reference, root) {
   const clean = {
     name: "lab-independent-source",
     enforce: "pre",
@@ -77,7 +139,14 @@ async function bundle(reference) {
  .lab,.lab *{font-family:"Liberation Sans",sans-serif!important;animation:none!important;transition:none!important}
  </style><main class="lab"><div class="frame"></div><div style="height:16px;background:var(--line)"></div></main><script type="module">${js.replace(/<\/script/gi, "<\\/script")}</script>`;
 }
-const pages = [await bundle(false), await bundle(true)];
+const pages = [
+  await bundle(false, root),
+  await bundle(true, root),
+  await bundle(false, marked),
+  await bundle(true, marked),
+];
+for (const html of pages.slice(0, 2))
+  assert(!html.includes("qaorigin-"), "instrumentation leaked");
 const browser = await chromium.launch({
   args: ["--disable-gpu-rasterization", "--disable-partial-raster"],
   executablePath: process.env.CHROMIUM || chromium.executablePath(),
@@ -86,6 +155,7 @@ const results = [],
   errors = [];
 const hash = (data) => createHash("sha256").update(data).digest("hex");
 const report = {
+  pool,
   commit: execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim(),
@@ -134,7 +204,8 @@ try {
     }, fonts);
     tabs.push(tab);
   }
-  const [page, oracle] = tabs;
+  const [page, oracle, probe, truth] = tabs;
+  report.catalog = catalog;
   for (const width of [375, 768, 1440])
     for (const theme of ["light", "dark"]) {
       for (const p of tabs) {
@@ -161,6 +232,8 @@ try {
             { id, loading },
           );
           const boxes = await p.evaluate(inspect, { selectors, loading });
+          if (p === probe || p === truth)
+            return { boxes, nodes: await p.evaluate(collect) };
           const mask = await p.evaluate(measure, ".frame");
           const png = await p.screenshot({ fullPage: true });
           save(key + "-" + phase + ".png", png);
@@ -172,6 +245,32 @@ try {
                 : null;
           return { boxes, mask, repeats, hash: hash(png) };
         }
+        const refTagged = await capture(truth, false);
+        const skTagged = await capture(probe, true);
+        const structure = compare(skTagged.nodes, refTagged.nodes);
+        assert(refTagged.nodes.length, key + " missing independent origins");
+        if (basic && id === 0 && width === 375 && theme === "light") {
+          assert.deepEqual(structure.missing, [], "atomic controls");
+
+          const candidate = structure.pairs.find(
+            (x) => catalog[x.path.split("/").at(-1)].tag === "img",
+          );
+          assert(candidate, "missing image match");
+          const origin = candidate.path.split("/").at(-1);
+          await probe
+            .locator("." + origin)
+            .first()
+            .evaluate((e) => e.remove());
+          const removed = compare(
+            await probe.evaluate(collect),
+            refTagged.nodes,
+          );
+          assert(
+            removed.missing.includes(candidate.path),
+            "lost image was not detected",
+          );
+          report.lostOrigin = origin;
+        }
         const reference = await capture(oracle, false, "reference");
         assert.deepEqual(
           reference.boxes.missing,
@@ -179,6 +278,16 @@ try {
           key + " missing oracle selector",
         );
         const loading = await capture(page, true, "loading");
+        assert.deepEqual(
+          refTagged.boxes,
+          reference.boxes,
+          key + " instrumentation changed oracle",
+        );
+        assert.deepEqual(
+          skTagged.boxes,
+          loading.boxes,
+          key + " instrumentation changed skeleton",
+        );
         if (
           process.argv.includes("--check-baseline") &&
           loading.repeats !== null
@@ -199,6 +308,8 @@ try {
         }
         results.push({
           key,
+          structure,
+          origins: { before: skTagged.nodes, after: refTagged.nodes },
           loading,
           ready,
           reference,
@@ -225,8 +336,16 @@ try {
       }
     }
   report.controls = await mutations(page);
+  assert(
+    (!basic || report.lostOrigin) &&
+      results.every((r) => r.structure && r.structure.pairs.length),
+  );
+  console.log(
+    "Source pairs",
+    results.reduce((sum, r) => sum + r.structure.pairs.length, 0),
+  );
   publicReport(dir, report);
-  assert.equal(results.length, 36);
+  assert.equal(results.length, cases.length * 6);
   if (process.argv.includes("--check-baseline"))
     assert(
       results.every((x) => x.sameReadyPixels),

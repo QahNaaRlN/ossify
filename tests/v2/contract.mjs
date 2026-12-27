@@ -120,3 +120,25 @@ if (process.argv.includes("--check-baseline"))
 console.log(
   "E0: 223 references, 35 requirements, 97 checks, 20 original cases verified",
 );
+
+const datasets = JSON.parse(read(dir + "datasets.json"));
+const digests = Object.values(datasets).flatMap((pool) => Object.values(pool));
+assert.equal(
+  new Set(digests).size,
+  digests.length,
+  "duplicate fixtures across pools",
+);
+for (const [pool, root] of [
+  ["development", "playground"],
+  ["validation", "tests/v2/validation"],
+]) {
+  for (const [file, digest] of Object.entries(datasets[pool])) {
+    if (pool === "validation" || process.argv.includes("--check-baseline"))
+      assert.equal(hash(root + "/" + file), digest, file);
+  }
+}
+assert.equal(Object.keys(datasets.holdout).length, 12);
+console.log(
+  "Frozen pools",
+  Object.entries(datasets).map(([k, v]) => [k, Object.keys(v).length]),
+);

@@ -44,6 +44,8 @@ jobs:
           pnpm run test:geometry
           node tests/v2/contract.mjs
           node tests/v2/lab.mjs
+          node tests/v2/lab.mjs --validation
+          node tests/v2/hmr.mjs
       - if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
@@ -60,6 +62,11 @@ jobs:
             artifacts/v2/*.js
             artifacts/v2/*.txt
             artifacts/v2/*.png
+            artifacts/v2/validation/*.json
+            artifacts/v2/validation/*.html
+            artifacts/v2/validation/*.js
+            artifacts/v2/validation/*.txt
+            artifacts/v2/validation/*.png
   budgets:
     runs-on: ubuntu-latest
     timeout-minutes: 150
