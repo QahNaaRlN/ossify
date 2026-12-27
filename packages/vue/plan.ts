@@ -136,7 +136,7 @@ export async function plan(
   let visits = 0;
   let estimatedDepth = 0;
   let skippedCondition = 0;
-  let allocated = owner.dedicated.has(boundary);
+  let allocated = owner.dedicated?.has(boundary) ?? false;
   let slots: Slots = new Map();
   const environments = new WeakMap<
     Slots,
