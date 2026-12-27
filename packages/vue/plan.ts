@@ -617,6 +617,20 @@ export async function plan(
           .trim();
         const local = f.localsAt.get(n)?.includes(path.split(".")[0]);
         let collection = local ? undefined : f.collections.get(path);
+        let range: number | undefined;
+        if (!collection && /^[0-9.(]/.test(path)) {
+          try {
+            const value = parseExpression(path);
+            if (
+              value.type === "NumericLiteral" &&
+              Number.isSafeInteger(value.value) &&
+              value.value >= 0
+            )
+              range = value.value;
+          } catch {
+            // Unsupported expressions retain the unknown collection policy.
+          }
+        }
         if (!collection && path.startsWith("[")) {
           try {
             collection = literal(parseExpression(path));
@@ -637,6 +651,7 @@ export async function plan(
           }
         }
         const known =
+          range ??
           collection?.length ??
           (local ? undefined : counts.get(slots)?.get(path));
         if (known !== undefined) {

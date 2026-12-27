@@ -222,7 +222,8 @@ const reasons: Record<string, string> = {
     "Use the requested line count and shorten the final line of multiline text.",
   "multiline-field":
     "Use three lines for a long text field and shorten the final line.",
-  "repeat-literal": "Use the static array length, subject to expansion limits.",
+  "repeat-literal":
+    "Use the array or numeric range length within expansion limits.",
   length: "Use the length of the static text in character units.",
   "type-literal": "Use the width of the inferred literal type.",
   "responsive-text":
