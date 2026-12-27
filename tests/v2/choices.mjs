@@ -147,7 +147,7 @@ try {
         "px";
       column.setAttribute("data-ossify", "");
       column.innerHTML =
-        '<h2><span class="ossify-line ossify-fill" style="width:348px"></span></h2>';
+        '<h2><span class="ossify-line ossify-fill" style="width:348px"></span><span><span class="ossify-line ossify-fill" style="width:60%"></span></span></h2>';
       document.body.append(column);
       const size = column.querySelector("span").offsetWidth;
       column.remove();
