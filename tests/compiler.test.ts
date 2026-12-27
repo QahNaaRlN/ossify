@@ -78,7 +78,9 @@ describe("explicit boundaries", () => {
     expect(warnings.join()).toContain("OSS004");
   });
   it("rejects invalid limits and hints", () => {
-    expect(() => configure({ repeat: { max: 1 } })).toThrow("OSS008");
+    expect(() => configure({ repeat: { max: 1, fallback: 3 } })).toThrow(
+      "OSS008",
+    );
     for (const hint of [
       'skeleton-lines="13"',
       'skeleton-count="1"',
@@ -218,8 +220,8 @@ describe("automatic layout without a profile", () => {
     );
     const outer = tree.roots[0];
     const inner = outer.children[0].children[0];
-    expect(outer.count).toBe(3);
-    expect(outer.count! * inner.count!).toBeLessThanOrEqual(3);
+    expect(outer.count).toBe(1);
+    expect(outer.count! * inner.count!).toBe(1);
   });
 });
 it("keeps a nullable object branch inside Transition without opening access guards", async () => {
@@ -359,4 +361,96 @@ it("does not mistake a falsy unknown operand for the boolean false", async () =>
     ),
   );
   expect(code).not.toMatch(/identity-leak|wrong-else/);
+});
+it("T01 uses one unknown row, keeps explicit legacy estimates and fills only a proven independent column", async () => {
+  const rows = async (height: string, opts = {}) => {
+    const cfg = configure(opts);
+    const main = read(
+      "App.vue",
+      sfc(
+        `<div v-skeleton="busy" style="display:flex;flex-direction:column;height:${height};gap:8px"><div style="height:40px" v-for="row in rows">{{row}}</div></div>`,
+      ),
+      cfg,
+    );
+    const result = await plan(main, main.boundaries[0], {
+      id: "one",
+      relative: (x) => x,
+      config: cfg,
+      warn: () => {},
+      resolve: async () => undefined,
+    });
+    return result.roots[0].children[0]?.count ?? 0;
+  };
+  expect(await rows("auto")).toBe(1);
+  expect(await rows("auto", { repeat: { fallback: 3 } })).toBe(3);
+  expect(await rows("136px")).toBe(3);
+  expect(await rows("135px")).toBe(2);
+  expect(await rows("0px")).toBe(0);
+  expect(await rows("39px")).toBe(0);
+});
+it("T01 bounds 24 by 24 literal repeats across the whole chain", async () => {
+  const list = JSON.stringify(Array(24).fill(1));
+  const { tree, warnings } = await compile(
+    sfc(`<div v-for="a in ${list}"><div v-for="b in ${list}">x</div></div>`),
+  );
+  const outer = tree.roots[0];
+  expect(outer.count).toBe(24);
+  expect(outer.children[0].children[0].count).toBe(1);
+  expect(warnings.join()).toContain("OSS005");
+});
+
+it("T01 respects exact lengths including zero, explicit overrides and truncation", async () => {
+  for (const size of [0, 2, 25]) {
+    const list = JSON.stringify(Array(size).fill(1));
+    const { tree, warnings } = await compile(
+      sfc(`<div><p v-for="row in ${list}">x</p></div>`),
+    );
+    expect(tree.roots[0].children[0]?.count ?? 0).toBe(Math.min(24, size));
+    expect(warnings.join().includes("OSS005")).toBe(size > 24);
+  }
+  const { tree } = await compile(
+    sfc('<p v-for="row in []" skeleton-count="2">x</p>'),
+  );
+  expect(tree.roots[0].count).toBe(2);
+});
+it("propagates only common nested lengths to a declared loop item prop", async () => {
+  for (const size of [2, 3]) {
+    const list = JSON.stringify([
+      { items: [1, 2] },
+      { items: Array(size).fill(1) },
+    ]);
+    const { tree } = await compile(
+      sfc(
+        '<Group v-for="group in groups" :group="group"/>',
+        'import Group from "./Group.vue";const groups=' + list,
+      ),
+      {
+        "./Group.vue": sfc(
+          '<div><p v-for="item in group.items">{{item}}</p></div>',
+          'defineProps(["group"])',
+        ),
+      },
+    );
+    const group = tree.roots[0];
+    expect(group.count).toBe(2);
+    expect(group.children[0].children[0].count).toBe(size === 2 ? 2 : 1);
+  }
+});
+
+it("keeps safe inline tracks without resources, active effects or global positioning", async () => {
+  const { tree, code } = await compile(
+    sfc(
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));position:fixed;animation:spin 1s;background:url(/trap);width:expression(trap);--payload:secret;gap:4px 8px"><p style="flex:1 0 var(--size);order:-1">x</p></div>',
+    ),
+  );
+  expect(tree.roots[0].style).toEqual({
+    display: "grid",
+    "grid-template-columns": "repeat(auto-fit,minmax(80px,1fr))",
+    gap: "4px 8px",
+  });
+  expect(tree.roots[0].children[0].style).toEqual({
+    flex: "1 0 var(--size)",
+    order: "-1",
+  });
+  expect(code).not.toMatch(/trap|spin|secret|fixed|animation/);
 });

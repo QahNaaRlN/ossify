@@ -1,3 +1,4 @@
+import { localCollections } from "./array-facts.js";
 import { propKeys } from "./visibility.js";
 import {
   infer,
@@ -353,12 +354,16 @@ export function read(
       : { inferred: new Map<El, Inferred>(), skipped: [] as Skip[] };
   boundaries.push(...inferred.keys());
   boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
+  let collections: ReturnType<typeof localCollections> | undefined;
   let props: ReturnType<typeof propKeys> | undefined;
   let paths: ReturnType<typeof dataPaths> | undefined,
     checks: ReturnType<typeof listChecks> | undefined;
   return {
     file,
     origins,
+    get collections() {
+      return (collections ??= localCollections(program, setup?.content ?? ""));
+    },
     get propKeys() {
       return (props ??= propKeys(d.script ? undefined : program));
     },

@@ -1,3 +1,6 @@
+import { layoutValue } from "./layout.js";
+import { literal, nestedCounts, type Collection } from "./array-facts.js";
+import { columnCount } from "./collection.js";
 import { conditionValue, forward } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
@@ -52,6 +55,11 @@ type Context = {
   config: Config;
   id: string;
   relative: (s: string) => string;
+  collection?: (
+    spec: string,
+    from: string,
+    name: string,
+  ) => Promise<{ value: Collection; file: string } | undefined>;
   resolveModule?: (spec: string, file: string) => Promise<string | undefined>;
   resolve: (
     id: string,
@@ -83,6 +91,7 @@ export async function plan(
     Slots,
     NonNullable<ReturnType<typeof forward>>
   >();
+  const counts = new WeakMap<Slots, Map<string, number>>();
   const supplied = new WeakMap<Slots, Record<string, SkeletonNode[]>>();
   const query = owner.inferred.get(boundary);
   const waiting = query ? undefined : expr(boundary, "skeleton");
@@ -251,7 +260,7 @@ export async function plan(
           );
           continue;
         }
-        result.push(...(await element(f, n, weight)));
+        result.push(...(await element(f, n, weight, false, parent)));
       } else if (n.type === 2 || n.type === 5) {
         let access = "",
           field = "",
@@ -330,6 +339,7 @@ export async function plan(
     n: El,
     weight: number,
     expanded = false,
+    parent?: El,
   ): Promise<Node[]> {
     const a = (key: string) => attr(n, key);
     const tag = n.tag;
@@ -396,17 +406,17 @@ export async function plan(
       if (v && size.test(v)) node.style[prop] = v;
       else if (v && /^\d+$/.test(v)) node.style[prop] = v + "px";
     }
-    for (const item of (a("style") ?? "").split(";")) {
-      const [k, v] = item.split(":").map((x) => x.trim());
-      if (
-        /^(width|height|min-width|min-height|max-width|max-height|padding|margin|gap|border-radius|flex-basis)$/.test(
-          k,
-        ) &&
-        size.test(v) &&
-        !node.style[k]
-      )
-        node.style[k] = v;
-      if (k === "aspect-ratio" && /^\d+\s*\/\s*\d+$/.test(v)) node.style[k] = v;
+    const inline = a("style");
+    if (inline && !/["'\\]|\/\*/.test(inline)) {
+      for (const declaration of inline.split(";")) {
+        const separator = declaration.indexOf(":");
+        if (separator < 1) continue;
+        const key = declaration.slice(0, separator).trim().toLowerCase();
+        if ((key === "width" || key === "height") && a("skeleton-" + key))
+          continue;
+        const value = declaration.slice(separator + 1).trim();
+        if (layoutValue(key, value)) node.style[key] = value;
+      }
     }
     if (
       f.styles.some(
@@ -450,55 +460,61 @@ export async function plan(
       let typedCount = false;
       let adapterCount = false;
       let literalCount = false;
+      let mapped = false;
       if (!count) {
-        try {
-          const source = parseExpression(
-            loop
-              .split(/\s+(?:of|in)\s+/)
-              .slice(1)
-              .join(" "),
-          );
-          if (
-            source.type === "ArrayExpression" &&
-            !source.elements.some((x) => x?.type === "SpreadElement")
-          ) {
-            literalCount = true;
-            count = source.elements.length;
-          } else {
-            const path = loop
-              .split(/\s+(?:of|in)\s+/)
-              .slice(1)
-              .join(" ")
-              .trim();
-            const page =
-              query?.pageSize &&
-              stack.size === 1 &&
-              stack.has(f.file) &&
-              [query.prop, "props." + query.prop].includes(path)
-                ? query.pageSize
-                : undefined;
-            adapterCount = page !== undefined;
-            const tuple =
-              page === undefined
-                ? (
-                    await facts(
-                      f,
-                      loop
-                        .split(/\s+(?:of|in)\s+/)
-                        .slice(1)
-                        .join(" "),
-                    )
-                  )?.tupleLength
-                : undefined;
-            typedCount = tuple !== undefined;
-            estimated = page === undefined && tuple === undefined;
-            count = page ?? tuple ?? c.repeat.fallback;
+        const path = loop
+          .split(/\s+(?:of|in)\s+/)
+          .slice(1)
+          .join(" ")
+          .trim();
+        const local = f.localsAt.get(n)?.includes(path.split(".")[0]);
+        let collection = local ? undefined : f.collections.get(path);
+        if (!collection && path.startsWith("[")) {
+          try {
+            collection = literal(parseExpression(path));
+          } catch {
+            /* Unknown collection */
           }
-        } catch {
-          estimated = true;
-          count = c.repeat.fallback;
+        }
+        const origin = local ? undefined : f.origins.get(path);
+        if (origin && ctx.collection && origin.source.startsWith(".")) {
+          const imported = await ctx.collection(
+            origin.source,
+            f.file,
+            origin.exportName,
+          );
+          if (imported) {
+            collection = imported.value;
+            deps.add(relative(imported.file));
+          }
+        }
+        const known =
+          collection?.length ??
+          (local ? undefined : counts.get(slots)?.get(path));
+        if (known !== undefined) {
+          count = known;
+          mapped = !!collection?.mapped;
+          literalCount = !mapped;
+        } else {
+          const page =
+            query?.pageSize &&
+            stack.size === 1 &&
+            stack.has(f.file) &&
+            [query.prop, "props." + query.prop].includes(path)
+              ? query.pageSize
+              : undefined;
+          const tuple = (await facts(f, path, n))?.tupleLength;
+          typedCount = tuple !== undefined;
+          adapterCount = !typedCount && page !== undefined;
+          estimated = !typedCount && !adapterCount;
+          count = tuple ?? page ?? c.repeat.fallback;
         }
       }
+      const capacity =
+        estimated && c.automaticRepeat && !estimatedDepth
+          ? columnCount(parent, n)
+          : undefined;
+      if (capacity !== undefined) count = capacity;
       // Share a single fallback budget down a chain of unknown lists.
       if (estimated && estimatedDepth && count > 1) {
         count = 1;
@@ -508,9 +524,10 @@ export async function plan(
         );
       }
       if (!count) return [];
-      if (count > c.repeat.max) {
+      const limit = Math.max(1, Math.floor(c.repeat.max / weight));
+      if (count > limit) {
         warn("OSS005", "List limited to repeat.max.");
-        count = c.repeat.max;
+        count = limit;
       }
       if (count > Math.floor(remaining / weight)) {
         warn("OSS005", "Reduce nested repeats.");
@@ -525,15 +542,21 @@ export async function plan(
           : a("skeleton-count")
             ? "explicit"
             : "inferred";
-      node.ruleId = literalCount
-        ? "repeat-literal"
-        : adapterCount
-          ? "adapter-page-size"
-          : typedCount
-            ? "type-tuple"
-            : a("skeleton-count")
-              ? "repeat-explicit"
-              : "repeat-estimate";
+      node.ruleId = mapped
+        ? "repeat-map"
+        : literalCount
+          ? "repeat-literal"
+          : adapterCount
+            ? "adapter-page-size"
+            : typedCount
+              ? "type-tuple"
+              : a("skeleton-count")
+                ? "repeat-explicit"
+                : capacity !== undefined
+                  ? "repeat-fill"
+                  : c.automaticRepeat
+                    ? "repeat-single"
+                    : "repeat-estimate";
       if (estimated) estimatedDepth++;
       node.children = await element(f, n, weight * count, true);
       if (estimated) estimatedDepth--;
@@ -678,6 +701,8 @@ export async function plan(
       stack.add(child.file);
       const outer = slots;
       slots = bindings(f, n, outer);
+      const lengths = nestedCounts(f, n, child);
+      if (lengths?.size) counts.set(slots, lengths);
       const props = forward(n, f, child, environments.get(outer));
       if (props) environments.set(slots, props);
       const contents: Record<string, SkeletonNode[]> = Object.create(null);
@@ -707,6 +732,11 @@ export async function plan(
       tag === "legend"
     )
       node.tag = "div";
+    if (
+      (tag === "col" || tag === "colgroup") &&
+      /^[1-9]\d{0,3}$/.test(a("span") ?? "")
+    )
+      node.attrs.span = a("span")!;
     for (const k of ["colspan", "rowspan"])
       if (["th", "td"].includes(tag) && /^\d+$/.test(a(k) ?? ""))
         node.attrs[k] = a(k)!;

@@ -463,3 +463,28 @@ it("isolates same-target Vite environments and keeps live edges across a cache r
   expect(reset).toEqual(client);
   graph.dispose();
 });
+it("tracks imported map receivers without executing callbacks or serializing their values", async () => {
+  const { root, put, compile } = fixture();
+  const graph = new Graph(root, configure({}), true);
+  put(
+    "Card.vue",
+    '<script setup>import {stories as feed} from "./stories.ts"</script><template><section><p v-for="story in feed">{{story}}</p></section></template>',
+  );
+  put(
+    "stories.ts",
+    'export const stories=["private value","another"].map(()=>{throw Error("forbidden")})',
+  );
+  const first = await compile(graph);
+  expect(first.roots[0].children[0]).toMatchObject({
+    count: 2,
+    ruleId: "repeat-map",
+  });
+  expect(JSON.stringify(first)).not.toMatch(/private value|forbidden/);
+  expect(graph.invalidate(root + "/stories.ts").has(first.id)).toBe(true);
+  put("stories.ts", "export const stories=[1,2,3,4]");
+  expect((await compile(graph)).roots[0].children[0].count).toBe(4);
+  graph.invalidate(root + "/stories.ts");
+  put("stories.ts", "export const stories=[1,2,3,4];stories.pop()");
+  expect((await compile(graph)).roots[0].children[0].count).toBe(1);
+  graph.dispose();
+});
