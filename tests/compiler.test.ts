@@ -562,3 +562,32 @@ it("bounds text flow and preserves single-line, unknown and explicit cases", asy
     expect(JSON.stringify(tree)).not.toContain(body);
   }
 });
+describe("shared conditional height", () => {
+  it("keeps only the common box across an imported root and a native branch", async () => {
+    const { code } = await compile(
+      sfc(
+        '<Pane v-if="flag"/><div v-else class="flex h-full private-other"/>',
+        'import Pane from "./Pane.vue"',
+      ),
+      { "./Pane.vue": sfc('<section class="h-full min-h-0 private-marker"/>') },
+    );
+    expect(code).toContain("ossify-envelope");
+    expect(code).not.toContain("private-");
+  });
+  it("requires exhaustive, compatible evidence", async () => {
+    const a = '<div v-if="flag" style="height:100%"/>';
+    for (const tail of [
+      "",
+      "<div v-else/>",
+      '<div v-else class="h-full md:h-auto"/>',
+      '<div v-else class="h-full" :style="size"/>',
+      '<div v-else-if="other"/><div v-else class="h-full"/>',
+    ])
+      expect((await compile(sfc(a + tail))).code).not.toContain(
+        "ossify-envelope",
+      );
+    expect(
+      (await compile(sfc(a + '<article v-else style="height: 100%"/>'))).code,
+    ).toContain("ossify-envelope");
+  });
+});
