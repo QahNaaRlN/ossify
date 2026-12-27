@@ -80,7 +80,30 @@ try {
           JSON.stringify({ display, size, height, overflow }),
         );
         assert.equal(overflow, 0);
-        if (size === 136) assert.match(mask, /gradient/);
+        if (size === 136) {
+          assert.equal(mask, "none");
+          const paint = await page
+            .locator("#frame [data-ossify]")
+            .evaluate((el) => {
+              el.style.padding = "12px";
+              el.style.border = "2px solid";
+              const paint = getComputedStyle(el, "::after");
+              const data = [
+                paint.maskImage,
+                paint.maskOrigin,
+                paint.paddingLeft,
+                el.offsetHeight,
+              ];
+              el.style.cssText = "";
+              return data;
+            });
+          assert.match(paint[0], /gradient/);
+          assert.deepEqual(paint.slice(1), [
+            "content-box, content-box",
+            "12px",
+            136,
+          ]);
+        }
       }
   for (const size of [136, 248, "auto"]) {
     const [frame, body, header] = await page

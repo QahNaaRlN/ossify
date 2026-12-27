@@ -278,19 +278,23 @@ export const css = (motion: string) => `
 :where(.ossify-envelope:only-child):empty::before{max-height:100%}
 :where(.ossify-region:only-child){height:100%;min-height:0}
 :where(.ossify-stack-body){flex:1 1 auto;min-height:0;height:calc(1lh + 1em)}
-@supports (mask-size:100% round(down,100%,1em)){
-:where(.ossify-bands,.ossify-stack-body){
-mask-image:repeating-linear-gradient(transparent 0 .1em,#000 .1em .9em,transparent .9em 1.5em);
-mask-repeat:no-repeat;
-mask-size:100% round(down,100% + .5em,1.5em)
-}
-}
+:where(.ossify-bands,.ossify-stack-body){position:relative}
 :where([data-ossify] :has(> .ossify-line)){max-inline-size:100%}
 :where(.ossify-input){width:20ch;height:calc(1lh + 6px)}
 :where(.ossify-button){height:auto;width:auto}
 :where(.ossify-button)::before{content:"";display:block;width:7ch;max-width:100%;height:1lh}
 }
 .ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
+@supports (mask-size:100% round(down,100%,1em)){
+.ossify-fill:is(.ossify-bands,.ossify-stack-body){background-color:revert-layer;background-image:none;animation:none}
+:where(.ossify-bands,.ossify-stack-body)::after{
+content:"";position:absolute;inset:0;box-sizing:border-box;padding:inherit;
+background-color:var(--ossify-base,#dce2eb);
+mask-image:repeating-linear-gradient(transparent 0 .1em,#000 .1em .9em,transparent .9em 4em),repeating-linear-gradient(transparent 0 1.6em,#000 1.6em 2.4em,transparent 2.4em 4em);
+mask-origin:content-box;mask-clip:content-box;mask-repeat:no-repeat;
+mask-size:90% round(down,100% + 3em,4em),62% round(down,100% + 1.5em,4em)
+}
+}
 .flex.w-fit:has(> .ossify-fill.shrink-0 + .ossify-fill.shrink-0){inline-size:max-content;max-inline-size:100%}
 .flex.w-fit > .ossify-fill.shrink-0,.ossify-fill.ossify-repeat-control{flex-shrink:1}
 .ossify-split{flex-wrap:wrap}
@@ -318,5 +322,5 @@ mask-size:100% round(down,100% + .5em,1.5em)
 @container ossify-region (width < 12em){:where(.ossify-reserve)>:last-child{--ossify-rows:7;--ossify-gaps:2}}
 @container ossify-region (width < 8em){:where(.ossify-reserve)>:last-child{--ossify-rows:9}}
 @media (prefers-reduced-motion:no-preference){
-${motion === "none" ? "" : motion === "pulse" ? ".ossify-fill{animation:ossify-pulse var(--ossify-duration,1.6s) ease-in-out infinite}@keyframes ossify-pulse{50%{opacity:.52}}" : ".ossify-fill{background-image:linear-gradient(100deg,transparent 30%,var(--ossify-highlight,#ffffff88),transparent 70%);background-size:200% 100%;animation:ossify-shimmer var(--ossify-duration,1.6s) linear infinite}@keyframes ossify-shimmer{from{background-position:200% 0}to{background-position:0 0}}"}
+${motion === "none" ? "" : motion === "pulse" ? ".ossify-fill,:where(.ossify-bands,.ossify-stack-body)::after{animation:ossify-pulse var(--ossify-duration,1.6s) ease-in-out infinite}@keyframes ossify-pulse{50%{opacity:.52}}" : ".ossify-fill,:where(.ossify-bands,.ossify-stack-body)::after{background-image:linear-gradient(100deg,transparent 30%,var(--ossify-highlight,#ffffff88),transparent 70%);background-size:200% 100%;animation:ossify-shimmer var(--ossify-duration,1.6s) linear infinite}@keyframes ossify-shimmer{from{background-position:200% 0}to{background-position:0 0}}"}
 }`;
