@@ -278,7 +278,6 @@ it("follows renamed local re-exports and invalidates their chain", async () => {
 });
 
 import ossify from "../packages/vite-plugin/index.js";
-import { mkdirSync } from "node:fs";
 it("checks TypeScript metadata only when enabled without importing its implementation", () => {
   const { root, put } = fixture();
   mkdirSync(root + "/node_modules/typescript", { recursive: true });
