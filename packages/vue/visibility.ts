@@ -341,8 +341,15 @@ export function forward(
 
 // Extract recipes once per SFC. Keep scalar values local to the concrete
 // component instance, with separate script and template namespaces (unref).
-export function recipes(program: Program | undefined, source: Source) {
-  const entries = new Map<string, { expr: Node; reactive: boolean }>();
+export function recipes(
+  program: Program | undefined,
+  source: Source,
+  models: WeakMap<El, string>,
+) {
+  const entries = new Map<
+    string,
+    { expr: Node; reactive: boolean; ref: boolean }
+  >();
   if (!program) return entries;
   const trusted = new Set<Node>();
   for (const statement of program.body) {
@@ -353,6 +360,7 @@ export function recipes(program: Program | undefined, source: Source) {
       const init = d.init;
       let value: Node = init;
       const reactive = init.type === "CallExpression";
+      let ref = false;
       if (reactive) {
         if (init.callee.type !== "Identifier" || init.arguments.length !== 1)
           continue;
@@ -369,12 +377,13 @@ export function recipes(program: Program | undefined, source: Source) {
             continue;
           value = value.body;
         } else if (origin.exportName !== "ref") continue;
+        else ref = true;
       }
       if (entries.size >= 128) continue;
       const reads = new Set<Node>();
       if (!pure(value, reads)) continue;
       for (const read of reads) trusted.add(read);
-      entries.set(d.id.name, { expr: value, reactive });
+      entries.set(d.id.name, { expr: value, reactive, ref });
       trusted.add(d.id);
       // Trust only the scalar read. A bare identifier anywhere inside a
       // pure initializer could forward the ref object itself to an alias.
@@ -397,6 +406,7 @@ export function recipes(program: Program | undefined, source: Source) {
       if (k !== "loc" && typeof v === "object") pending.push(v);
   }
   const nodes = [...(source.root?.children ?? [])];
+  const targets = new Map<string, El>();
   function inspect(text: string, write = false) {
     if (write || /(?:\+\+|--|[^!=<>]=(?!=|>))/.test(text))
       for (const name of text.match(/[$\w]+/g) ?? []) reject(name);
@@ -410,6 +420,17 @@ export function recipes(program: Program | undefined, source: Source) {
         if (p.name === "ref" && p.value) reject(p.value.content);
         continue;
       }
+      if (p.name === "model" && p.exp?.type === 4) {
+        const name = p.exp.content.trim();
+        if (
+          identifier.test(name) &&
+          !targets.has(name) &&
+          !source.localsAt.get(el)?.includes(name)
+        ) {
+          targets.set(name, el);
+          continue;
+        }
+      }
       if (p.exp)
         inspect(
           p.exp.type === 4 ? p.exp.content : p.exp.loc.source,
@@ -417,6 +438,16 @@ export function recipes(program: Program | undefined, source: Source) {
         );
     }
     for (const child of el.children) nodes.push(child);
+  }
+  for (const [name, element] of targets) {
+    const entry = entries.get(name);
+    if (
+      entry?.ref &&
+      (entry.expr.type === "StringLiteral" ||
+        entry.expr.type === "NumericLiteral")
+    )
+      models.set(element, String(entry.expr.value));
+    reject(name);
   }
   return entries;
 }

@@ -750,3 +750,63 @@ it("preserves root geometry for an opaque collection switch", async () => {
     expect(code).not.toContain("ossify-collection-state");
   }
 });
+describe("named model slots", () => {
+  const panel = (
+    expr = "String(activeTab)",
+    script = "defineProps(['activeTab'])",
+  ) => sfc('<section><slot :name="' + expr + '"/></section>', script);
+  const caller = (extra = "", arg = 'v-model:active-tab="tab"') =>
+    sfc(
+      "<Tabs " +
+        arg +
+        '><template #basic><p class="basic-view">x</p></template><template #other><p class="other-view">y</p></template></Tabs>',
+      'import {ref} from "vue"; import Tabs from "./Tabs.vue"; const tab=ref("basic");' +
+        extra,
+    );
+  it("traces the initial key of a remounted child, including defineModel", async () => {
+    for (const tabs of [
+      panel(),
+      panel("activeTab"),
+      panel("String(activeTab)", "defineProps({activeTab:String})"),
+      panel("selected", "const selected=defineModel('activeTab')"),
+    ]) {
+      const { code } = await compile(caller(), { "./Tabs.vue": tabs });
+      expect(code).toContain("basic-view");
+      expect(code).not.toContain("other-view");
+    }
+  });
+  it("resolves literal and forwarded names, never calls expressions", async () => {
+    for (const key of ["'other'", "String(activeTab)"]) {
+      const { code } = await compile(caller("", 'active-tab="other"'), {
+        "./Tabs.vue": panel(key),
+      });
+      expect(code).toContain("other-view");
+      expect(code).not.toContain("basic-view");
+    }
+  });
+  it("refuses ambiguous, mutated or shadowed keys", async () => {
+    for (const [html, tabs] of [
+      [caller('tab.value="other"'), panel()],
+      [caller("leak(tab)"), panel()],
+      [caller(), panel("load(activeTab)")],
+      [
+        caller(),
+        panel(
+          "String(activeTab)",
+          "defineProps(['activeTab']);const String=()=>{throw Error()}",
+        ),
+      ],
+      [caller("", 'v-model:active-tab="tab" v-bind="unknown"'), panel()],
+      [
+        caller(),
+        sfc(
+          '<div v-for="activeTab in list"><slot :name="activeTab"/></div>',
+          "defineProps(['activeTab'])",
+        ),
+      ],
+    ]) {
+      const { code } = await compile(html, { "./Tabs.vue": tabs });
+      expect(code).not.toMatch(/basic-view|other-view/);
+    }
+  });
+});

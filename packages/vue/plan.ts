@@ -5,7 +5,7 @@ import { columnCount } from "./collection.js";
 import { conditionValue, derive, forward, presentSlot } from "./visibility.js";
 import { references, project, type SkeletonNode } from "../core/schema.js";
 import { componentRule } from "./components.js";
-import { bindings, type Slots } from "./slots.js";
+import { bindings, initialOutlet, outletName, type Slots } from "./slots.js";
 import type { FieldFacts } from "./types.js";
 import { parseExpression } from "@babel/parser";
 import type { RootNode, SourceLocation } from "@vue/compiler-dom";
@@ -133,13 +133,14 @@ export async function plan(
   const stack = new Set<string>();
   let visits = 0;
   let estimatedDepth = 0;
-  let skippedCondition = false;
+  let skippedCondition = 0;
   let slots: Slots = new Map();
   const environments = new WeakMap<
     Slots,
     NonNullable<ReturnType<typeof forward>>
   >();
   let ownerFacts: ReturnType<typeof derive> | undefined;
+  const outlets = new WeakMap<Slots, Map<string, string>>();
   const instances = new WeakMap<Slots, El>();
   const layout = new WeakMap<
     Slots,
@@ -454,7 +455,7 @@ export async function plan(
           condition &&
           condition !== "true"
         ) {
-          skippedCondition = true;
+          skippedCondition++;
           report(
             f,
             n.loc,
@@ -690,7 +691,7 @@ export async function plan(
         if (type === "if" && condition && readsData(f, n, condition)) continue;
         if (condition === "false") return [];
         if (condition && condition !== "true") {
-          skippedCondition = true;
+          skippedCondition++;
           warn(
             "OSS004",
             "Condition skipped. Move access guards outside the boundary.",
@@ -972,7 +973,17 @@ export async function plan(
       return result;
     }
     if (tag === "slot") {
-      const binding = slots.get(a("name") ?? "default") ?? slots.get("*");
+      const name = outletName(
+        f,
+        n,
+        environments.get(slots),
+        outlets.get(slots),
+      );
+      if (name === undefined || slots.has("*")) {
+        warn("OSS004", "Unresolved slot key. Supply a stable name.");
+        return block("dynamic-slot", true);
+      }
+      const binding = slots.get(name);
       if (
         binding?.dynamic ||
         (binding?.scoped &&
@@ -983,13 +994,7 @@ export async function plan(
               p.arg?.type === 4 &&
               p.arg.isStatic &&
               p.arg.content !== "name",
-          )) ||
-        n.props.some(
-          (p) =>
-            p.type === 7 &&
-            p.name === "bind" &&
-            (!p.arg || p.arg.loc.source === "name"),
-        )
+          ))
       ) {
         warn(
           "OSS004",
@@ -1003,14 +1008,22 @@ export async function plan(
       // Nested instances supplied by the caller are not recursive imports.
       const entered = stack.delete(f.file);
       try {
+        const skippedBefore = skippedCondition;
         const roots = await children(binding.provider, binding.nodes, weight);
+        if (
+          !roots.length &&
+          directive(n, "bind") &&
+          skippedCondition > skippedBefore &&
+          remaining >= weight
+        )
+          return block("conditional-fallback", true);
         function slotted(root: Node) {
           if (root.kind === "repeat") root.children.forEach(slotted);
           else (root.slotScopes ??= []).push(relative(f.file));
         }
         if (f.scoped) roots.forEach(slotted);
         const capture = supplied.get(previous);
-        const name = a("name") ?? "default";
+
         if (capture && !Object.hasOwn(capture, name))
           capture[name] = project(roots, "references");
         return roots;
@@ -1147,6 +1160,10 @@ export async function plan(
       const outer = slots;
       slots = bindings(f, n, outer);
       instances.set(slots, n);
+      if (f !== owner && slots.size && directive(n, "model")) {
+        const keys = initialOutlet(f, n, child);
+        if (keys?.size) outlets.set(slots, keys);
+      }
       const lengths = nestedCounts(f, n, child);
       if (lengths?.size) counts.set(slots, lengths);
       const props = forward(
