@@ -56,6 +56,9 @@ try {
         <div v-for="i in items" class="flex flex-col shrink-0 amount"><span>{{ amount }}</span></div>
       </div></div>
     </div></div>
+    <div class="frame"><div class="tabs" v-skeleton="loading">
+      <div class="flex w-fit"><button class="shrink-0 fixed">A</button><button class="shrink-0 fixed">B</button><button class="shrink-0 fixed">C</button></div>
+    </div></div>
     <button @click="loading=false">Ready</button>
   </template>
   <style>
@@ -65,7 +68,7 @@ try {
   .flex{display:flex}.flex-col{flex-direction:column}.flex-1{flex:1}
   .shrink-0{flex-shrink:0}.panel{width:380px}.amount{width:140px}
   .empty{display:flex;min-height:0;overflow:hidden}
-  .frame{width:335px}
+  .frame{width:335px}.w-fit{width:fit-content}
   .wide{width:100%}.fixed{width:140px;flex-shrink:0}
   .chips{display:flex;flex-wrap:wrap;gap:8px}
   .chip{box-sizing:border-box;font:14px/20px sans-serif;padding:6px 12px;border:1px solid}
@@ -156,6 +159,14 @@ try {
   }
   const region = page.locator(".ossify-reserve");
   const height = () => region.evaluate((el) => el.offsetHeight);
+  assert.deepEqual(
+    await page.locator(".tabs .w-fit").evaluate((el) => [
+      el.scrollWidth,
+      el.clientWidth,
+      el.children.length,
+    ]),
+    [335, 335, 3],
+  );
   const placeholderHeight = await height();
   assert.equal(placeholderHeight, 188);
   await page.locator("button").click();

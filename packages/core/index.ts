@@ -269,8 +269,8 @@ export type SkeletonPlan = {
 export const css = (motion: string) => `
 .ossify-projection{display:contents}
 .ossify-projection :where(*){min-inline-size:0;max-inline-size:100%}
-@layer base { :where([data-ossify]){max-inline-size:100%;min-inline-size:0;overflow-x:clip}
-:where([data-ossify] *){min-inline-size:0;max-inline-size:100%}
+@layer base { :where([data-ossify]){max-inline-size:100%;min-inline-size:0}
+:where([data-ossify] .ossify-fill,.ossify-split > .shrink-0,.ossify-split .flex > *){min-inline-size:0;max-inline-size:100%}
 :where(.ossify-fill){display:inline-block;vertical-align:middle;box-sizing:border-box;max-width:100%;width:100%;height:1em;border-radius:var(--ossify-radius,5px)}
 :where(.ossify-conditional){display:block;height:auto;min-height:1em}
 :where(.ossify-conditional):empty::before{content:"";display:block;height:1em;flex:none}
@@ -278,6 +278,8 @@ export const css = (motion: string) => `
 :where(.ossify-button)::before{content:"";display:block;width:7ch;max-width:100%;height:1lh}
 }
 .ossify-fill{pointer-events:none;background-color:var(--ossify-base,#dce2eb)}
+.flex.w-fit:has(> .ossify-fill.shrink-0 + .ossify-fill.shrink-0){inline-size:max-content;max-inline-size:100%}
+.flex.w-fit > .ossify-fill.shrink-0,.ossify-fill.ossify-repeat-control{flex-shrink:1}
 .ossify-split{flex-wrap:wrap}
 .ossify-split > .flex-1{flex-basis:min(100%,16em)}
 .ossify-split > .shrink-0 .flex-col.shrink-0{flex-shrink:1}

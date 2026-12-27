@@ -738,6 +738,8 @@ export async function plan(
       if (lostSelector)
         warn("OSS006", "Replaced tag may lose selector styles. Use a class.");
       const result = block(shape ?? "inert");
+      if (expanded && tag === "button" && !shape)
+        node.classes.push("ossify-repeat-control");
       if (lostSelector && node.evidence === "static") {
         node.evidence = "inferred";
         node.ruleId = "replaced-selector";
