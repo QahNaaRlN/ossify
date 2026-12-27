@@ -42,6 +42,8 @@ jobs:
         run: |
           export CHROMIUM=$(node -p "require('playwright').chromium.executablePath()")
           pnpm run test:geometry
+          node tests/v2/contract.mjs
+          node tests/v2/lab.mjs
       - if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
@@ -53,6 +55,11 @@ jobs:
             docs/results/*-light.*
             docs/results/*-dark.*
             docs/results/*.png
+            artifacts/v2/*.json
+            artifacts/v2/*.html
+            artifacts/v2/*.js
+            artifacts/v2/*.txt
+            artifacts/v2/*.png
   budgets:
     runs-on: ubuntu-latest
     timeout-minutes: 150
