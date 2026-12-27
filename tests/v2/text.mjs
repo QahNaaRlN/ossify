@@ -49,7 +49,7 @@ const tokens = [0, 1, 2, 3].map((cap) => {
 put(
   "TextCases.vue",
   `<script setup>const description="value"</script>
-<template><article>${cases.join("")}<div style="height:5px">{{null}}</div>${tokens.join("")}</article></template>`,
+<template><article>${cases.join("")}<div style="height:5px">{{null}}</div>${tokens.join("")}<aside style="display:flex;flex-wrap:wrap"><label>Search <input class="query"/></label><input type="text" style="width:60px;height:24px;box-sizing:border-box"/></aside></article></template>`,
 );
 const plugin = ossify();
 const options = {
@@ -151,6 +151,21 @@ try {
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(copied.trim().replace(/\s+/g, " "), "Focus copy-control");
   assert(!JSON.stringify(plugin.api.plans()).includes("x".repeat(30)));
+  const form = () =>
+    page.locator("aside").evaluate((el) => {
+      const field = el.querySelector(".query");
+      const box = field.getBoundingClientRect();
+      const label = field.parentElement.getBoundingClientRect();
+      const fixed = el.lastElementChild.getBoundingClientRect();
+      return {
+        width: box.width,
+        height: label.height,
+        fixed: [fixed.width, fixed.height],
+        overflow: el.scrollWidth - el.clientWidth,
+      };
+    });
+  assert.equal(await page.locator("input").count(), 0);
+  const placeholder = await form();
   await page.evaluate(() => window.finish());
   await page.locator("article:not([data-ossify])").waitFor();
   assert.deepEqual(
@@ -161,6 +176,16 @@ try {
   );
   for (const [i, width] of [80, 120, 240, 600].entries())
     assert.deepEqual(tokensBefore[i], await measure(width, "monospace"));
+  await measure(600, "serif");
+  const actual = await form();
+  console.log({ placeholder, actual });
+  assert(Math.abs(placeholder.height - actual.height) <= 1);
+  assert(
+    placeholder.width >= actual.width * 0.8 &&
+      placeholder.width <= actual.width * 1.2,
+  );
+  assert.deepEqual(placeholder.fixed, actual.fixed);
+  assert.equal(placeholder.overflow, 0);
   assert.deepEqual(errors, []);
   writeFileSync(resolve(out, "results.json"), JSON.stringify(results, null, 2));
   console.log("T05 typography", results.length * 12);
