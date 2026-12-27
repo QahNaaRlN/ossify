@@ -55,6 +55,7 @@ it("shares simultaneous work, separates targets and refreshes imported types", a
   expect(a.dependencies).toContain("data.ts");
   expect(server.stats.planHits).toBe(1);
   const ssr = await compile(server, true);
+  expect(server.stats.fieldHits).toBeGreaterThan(0);
   expect(ssr).toEqual(a);
   expect(ssr).not.toBe(a);
   const width = (n: Node) => n.children[0].children[0].style.width;
@@ -315,6 +316,7 @@ it("invalidates unresolved local imports on recreation without touching siblings
   const owner = await graph.get(page);
   const id = graph.id(page, owner.boundaries[0]);
   const child = root + "/Card.vue";
+  const observed: string[] = [];
   let present = true;
   const compile = () =>
     graph.compile(
@@ -323,13 +325,16 @@ it("invalidates unresolved local imports on recreation without touching siblings
       id,
       false,
       async () => (present ? child : undefined),
-      () => {},
+      (target) => observed.push(target),
     );
   await compile();
   rmSync(child);
   present = false;
+  expect(observed).toEqual([child.replaceAll("\\", "/")]);
+  observed.length = 0;
   expect(graph.invalidate(child).has(id)).toBe(true);
   expect((await compile()).tree.roots[0].ruleId).toBe("unknown");
+  expect(observed).toEqual([]);
   expect(graph.invalidate(root + "/Other.vue").size).toBe(0);
   put("Card.vue", "<template><article/></template>");
   present = true;
@@ -385,4 +390,76 @@ it("retries a stale lookup before committing an edge and tracks only the winning
   expect(graph.invalidate(root + "/Winner.vue").size).toBe(1);
   graph.dispose();
   expect(Object.values(graph.sizes()).every((n) => n === 0)).toBe(true);
+});
+it("tracks creation, remapping and removal of TypeScript path aliases", async () => {
+  const { server, root, put, compile } = fixture();
+  put(
+    "Card.vue",
+    '<script setup lang="ts">import type {Data} from "@fields";const props=defineProps<Data>()</script><template><div><p>{{props.label}}</p></div></template>',
+  );
+  put("short.ts", 'export type Data={label:"Tiny"}');
+  const width = async () =>
+    (await compile()).roots[0].children[0].children[0].style.width;
+  expect(await width()).toBe("60%");
+  for (const [name, value] of [
+    ["data.ts", "7ch"],
+    ["short.ts", "4ch"],
+  ]) {
+    put(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { paths: { "@fields": ["./" + name] } },
+      }),
+    );
+    expect(server.invalidate(root + "/tsconfig.json").size).toBe(1);
+    expect(await width()).toBe(value);
+  }
+  rmSync(root + "/tsconfig.json");
+  server.invalidate(root + "/tsconfig.json");
+  expect(await width()).toBe("60%");
+  server.dispose();
+});
+it("recovers inferred width after an initially missing type file appears", async () => {
+  const { server, root, put, compile } = fixture();
+  rmSync(root + "/data.ts");
+  const width = async () =>
+    (await compile()).roots[0].children[0].children[0].style.width;
+  expect(await width()).toBe("60%");
+  put("data.ts", 'export type Data={label:"Ready"}');
+  expect(server.invalidate(root + "/data.ts").size).toBe(1);
+  expect(await width()).toBe("5ch");
+  server.dispose();
+});
+
+it("isolates same-target Vite environments and keeps live edges across a cache reset", async () => {
+  const { root, put, page } = fixture();
+  put("Worker.vue", "<template><article/></template>");
+  const graph = new Graph(root, configure({}), true);
+  const id = graph.id(page, (await graph.get(page)).boundaries[0]);
+  const browser = {},
+    worker = {};
+  const compile = (env: object) =>
+    graph.compile(
+      page,
+      0,
+      id,
+      false,
+      async () => root + (env === browser ? "/Card.vue" : "/Worker.vue"),
+      () => {},
+      env,
+    );
+  const [client, other] = await Promise.all([
+    compile(browser),
+    compile(worker),
+  ]);
+  expect(client.tree.roots[0].tag).toBe("div");
+  expect(other.tree.roots[0].tag).toBe("article");
+  expect(await compile(browser)).toBe(client);
+  graph.clearCache();
+  expect(graph.plans()).toHaveLength(0);
+  expect(graph.invalidate(root + "/Worker.vue")).toEqual(new Set([id]));
+  const reset = await compile(browser);
+  expect(reset).not.toBe(client);
+  expect(reset).toEqual(client);
+  graph.dispose();
 });

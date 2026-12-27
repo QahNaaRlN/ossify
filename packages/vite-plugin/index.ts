@@ -90,6 +90,7 @@ function validate(f: Source, n: El) {
 }
 export default function ossify(options: Options = {}): Plugin & {
   api: {
+    clearCache: () => void;
     cacheSizes: () => ReturnType<Graph["sizes"]>;
     timings: Graph["timings"];
     plans: () => SkeletonPlan[];
@@ -102,6 +103,8 @@ export default function ossify(options: Options = {}): Plugin & {
       planHits: number;
       retainedUpdates: number;
       typeQueries: number;
+      fieldHits: number;
+      moduleHits: number;
       services: number;
     };
   };
@@ -111,6 +114,9 @@ export default function ossify(options: Options = {}): Plugin & {
   // Watch mode must re-run the resolver when aliases or files change.
   let shareImports = false;
   let imports = new WeakMap<object, Map<string, Promise<string | undefined>>>();
+  // A plan already belongs to one environment and one SSR/client target.
+  // Weak keys release the generated virtual module with its plan.
+  let modules = new WeakMap<SkeletonPlan, string>();
   const views = new Map<string, string>();
   function intern(code: string) {
     const id = "virtual:ossify-view/" + hash(code);
@@ -175,8 +181,16 @@ export default function ossify(options: Options = {}): Plugin & {
         return pending;
       },
       (file) => context.addWatchFile(file),
+      context.environment,
     );
     result.warnings.forEach((w) => context.warn(w));
+    if (dev && !binding) {
+      const cached = modules.get(result.tree);
+      if (cached !== undefined) {
+        graph.stats.moduleHits++;
+        return cached;
+      }
+    }
     const start = performance.now();
     const js = generate(
       result.tree,
@@ -184,11 +198,13 @@ export default function ossify(options: Options = {}): Plugin & {
       dev ? undefined : intern,
       binding,
     );
+    if (dev && !binding) modules.set(result.tree, js);
     graph.timings.generate += performance.now() - start;
     return js;
   }
   const plugin: Plugin & {
     api: {
+      clearCache: () => void;
       cacheSizes: () => ReturnType<Graph["sizes"]>;
       timings: Graph["timings"];
       plans: () => SkeletonPlan[];
@@ -203,6 +219,11 @@ export default function ossify(options: Options = {}): Plugin & {
     name: "ossify",
     enforce: "pre",
     api: {
+      clearCache() {
+        graph.clearCache();
+        imports = new WeakMap();
+        modules = new WeakMap();
+      },
       cacheSizes: () => graph.sizes(),
       get timings() {
         return graph.timings;
@@ -298,6 +319,7 @@ export default function ossify(options: Options = {}): Plugin & {
         changed.clear();
         profiled.clear();
         views.clear();
+        modules = new WeakMap();
       }
     },
     watchChange(file, { event }) {

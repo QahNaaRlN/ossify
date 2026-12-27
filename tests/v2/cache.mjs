@@ -73,6 +73,13 @@ try {
     assert.equal(plugin.api.plans()[0] === before, expected);
     return updated.code;
   }
+  const mod = server.moduleGraph.getModuleById(
+    "\0" + view.slice(view.indexOf("virtual:ossify/")),
+  );
+  assert(mod);
+  server.moduleGraph.invalidateModule(mod);
+  await request(view);
+  assert.equal(plugin.api.stats.moduleHits, 1);
   await update(render("save"), true);
   assert.match(await update(render("send"), true), /\.send|: send/);
   await update(render("save", "other"), false);

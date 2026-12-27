@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { version } from "vue/compiler-sfc";
 import { read, type Source, type El } from "../vue/source.js";
 import { plan } from "../vue/plan.js";
-import { createProvider } from "../vue/types.js";
+import { createProvider, type FieldFacts } from "../vue/types.js";
 import type { Config, SkeletonPlan } from "../core/index.js";
 // Follow explicit ESM re-exports only. Never load a module through the runtime.
 function reexports(source: string) {
@@ -49,7 +49,12 @@ export type Resolve = (id: string, file: string) => Promise<string | undefined>;
 export const hash = (s: string) =>
   createHash("sha256").update(s).digest("hex").slice(0, 20);
 type Result = { tree: SkeletonPlan; warnings: string[] };
-type Job = { promise: Promise<Result>; deps: Set<string>; value?: Result };
+type Job = {
+  promise: Promise<Result>;
+  deps: Set<string>;
+  absent?: Set<string>;
+  value?: Result;
+};
 export class Graph {
   readonly stats = {
     parsed: 0,
@@ -59,6 +64,8 @@ export class Graph {
     planHits: 0,
     retainedUpdates: 0,
     typeQueries: 0,
+    fieldHits: 0,
+    moduleHits: 0,
     services: 0,
   };
   readonly timings = {
@@ -106,6 +113,10 @@ export class Graph {
   private unloaded = new Map<string, Set<string>>();
   private jobs = new Map<string, Job>();
   private reverse = new Map<string, Set<string>>();
+  private fieldCache = new Map<
+    string,
+    { source: Source; value: FieldFacts; missing: string[] }
+  >();
   private provider?: ReturnType<typeof createProvider>;
   get typeVersion() {
     return this.provider?.version;
@@ -113,11 +124,21 @@ export class Graph {
   private attempted = false;
   private disposed = false;
   private revision = 0;
+  private environments = new WeakMap<object, number>();
+  private nextEnvironment = 0;
+  private environmentKey(environment?: object) {
+    if (!environment) return 0;
+    let id = this.environments.get(environment);
+    if (id === undefined)
+      this.environments.set(environment, (id = ++this.nextEnvironment));
+    return id;
+  }
   private active() {
     if (this.disposed) throw new Error("Ossify graph disposed");
   }
   sizes() {
     return {
+      fields: this.fieldCache.size,
       sources: this.sources.size,
       inputs: this.inputs.size,
       paths: this.paths.size,
@@ -325,6 +346,15 @@ export class Graph {
     this.revision++;
     file = normalizePath(file);
     this.inputs.delete(file);
+    if (this.fieldCache.size)
+      for (const [key, record] of this.fieldCache) {
+        if (
+          normalizePath(record.source.file) === file ||
+          record.missing.includes(file) ||
+          record.value.dependencies.some((d) => normalizePath(d) === file)
+        )
+          this.fieldCache.delete(key);
+      }
     this.paths.clear();
     this.sources.delete(file);
     if (
@@ -350,18 +380,26 @@ export class Graph {
       j.value ? [j.value.tree] : [],
     );
   }
-  dispose() {
-    this.disposed = true;
+  // Forget cached work without disconnecting virtual modules still in Vite.
+  // Pending jobs retry against fresh snapshots on their next await.
+  clearCache() {
+    this.revision++;
+    for (const key of this.jobs.keys()) this.drop(key, true);
     this.provider?.dispose();
     this.provider = undefined;
     this.attempted = false;
-    this.jobs.clear();
-    this.unloaded.clear();
-    this.reverse.clear();
+    this.fieldCache.clear();
+
     this.inputs.clear();
     this.paths.clear();
     this.relativePaths.clear();
     this.sources.clear();
+  }
+  dispose() {
+    this.disposed = true;
+    this.clearCache();
+    this.unloaded.clear();
+    this.reverse.clear();
   }
   async compile(
     file: string,
@@ -370,6 +408,7 @@ export class Graph {
     ssr: boolean,
     resolve: Resolve,
     watch: (file: string) => void,
+    environment?: object,
   ) {
     file = normalizePath(file);
     for (;;) {
@@ -380,6 +419,7 @@ export class Graph {
         this.signature,
         id,
         ssr ? "server" : "client",
+        this.environmentKey(environment),
         this.sources.get(file)?.hash,
       ].join(":");
       let job = this.jobs.get(key);
@@ -396,6 +436,13 @@ export class Graph {
           deps.add(target);
           if (!this.reverse.has(target)) this.reverse.set(target, new Set());
           this.reverse.get(target)!.add(key);
+        };
+        // Vite dev treats addWatchFile as a module import. Keep negative
+        // edges in the graph for create events without importing missing files.
+        let absent: Set<string> | undefined;
+        const trackAbsent = (target: string) => {
+          track(target);
+          (absent ??= new Set()).add(normalizePath(target));
         };
         const warnings: string[] = [];
         const promise = Promise.resolve().then(async () => {
@@ -433,7 +480,7 @@ export class Graph {
                     path.resolve(path.dirname(from), spec),
                   );
                   if (this.inside(local)) {
-                    track(local);
+                    trackAbsent(local);
                     if (!path.extname(local)) {
                       for (const ext of [
                         ".vue",
@@ -444,8 +491,8 @@ export class Graph {
                         ".cts",
                         ".cjs",
                       ]) {
-                        track(local + ext);
-                        track(local + "/index" + ext);
+                        trackAbsent(local + ext);
+                        trackAbsent(local + "/index" + ext);
                       }
                     }
                   }
@@ -502,8 +549,31 @@ export class Graph {
                         if (this.provider) this.stats.services++;
                       }
                       if (!this.provider) return;
+                      const fieldKey = f.file + "\0" + field;
+                      const previous = this.fieldCache.get(fieldKey);
+                      if (previous?.source === f) {
+                        this.stats.fieldHits++;
+                        previous.missing.forEach(trackAbsent);
+                        previous.value.dependencies.forEach(track);
+                        return previous.value;
+                      }
                       this.stats.typeQueries++;
-                      const result = this.provider.facts(f, field);
+                      const missing = new Set<string>();
+                      const result = this.provider.facts(f, field, (path) =>
+                        missing.add(normalizePath(path)),
+                      );
+                      missing.forEach(trackAbsent);
+                      if (result && this.jobs.get(key)?.deps === deps) {
+                        if (this.fieldCache.size >= 512)
+                          this.fieldCache.delete(
+                            this.fieldCache.keys().next().value!,
+                          );
+                        this.fieldCache.set(fieldKey, {
+                          source: f,
+                          value: result,
+                          missing: [...missing],
+                        });
+                      }
                       result?.dependencies.forEach(track);
                       return result;
                     } catch {
@@ -515,6 +585,10 @@ export class Graph {
                 : undefined,
           });
           this.timings.plan += performance.now() - start;
+          if (absent) {
+            const current = this.jobs.get(key);
+            if (current?.deps === deps) current.absent = absent;
+          }
           return { tree, warnings };
         });
         job = { promise, deps };
@@ -525,7 +599,9 @@ export class Graph {
         const result = await job.promise;
         if (this.jobs.get(key) !== job) continue;
         job.value = result;
-        for (const target of job.deps) if (target !== file) watch(target);
+        for (const target of job.deps)
+          if (target !== file && (!this.live || !job.absent?.has(target)))
+            watch(target);
         if (this.jobs.size > 512)
           for (const [k, v] of this.jobs) {
             if (v.value && k !== key) this.drop(k, true);

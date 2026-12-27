@@ -47,6 +47,7 @@ jobs:
           node tests/v2/lab.mjs --validation
           node tests/v2/hmr.mjs
           node tests/v2/cache.mjs
+          node tests/v2/equivalence.mjs
           OSSIFY_EDITS=1000 node --expose-gc tests/v2/stress.mjs
       - if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
@@ -60,6 +61,8 @@ jobs:
             docs/results/*-dark.*
             docs/results/*.png
             artifacts/v2/*.json
+            artifacts/v2/equivalence/*.json
+            artifacts/v2/equivalence/*.png
             artifacts/v2/*.html
             artifacts/v2/*.js
             artifacts/v2/*.txt
