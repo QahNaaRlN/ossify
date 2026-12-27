@@ -31,9 +31,9 @@ try {
     `<script setup>
  import Card from './Card.vue'
  import Twin from './Twin.vue'
- import {ref} from 'vue'
+ import {ref,nextTick} from 'vue'
  const wait=ref(true)
- window.advance=()=>{wait.value=!wait.value}
+ window.advance=()=>{wait.value=!wait.value;return nextTick()}
  </script><template><Card v-skeleton="wait"/><Twin v-skeleton="wait"/></template>`,
   );
   put(
@@ -128,17 +128,36 @@ try {
         });
       }
     }
-    const script = document.createElement("script");
-    script.type = "module";
-    script.textContent = code;
-    document.body.appendChild(script);
+    // Two frames alone can precede module evaluation on a busy runner.
+    // Delay the fixture for three frames to exercise that ordering in CI.
+    const source = new Blob(
+      [
+        "await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));\n",
+        code,
+      ],
+      { type: "text/javascript" },
+    );
+    const url = URL.createObjectURL(source);
+    try {
+      await import(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
     let originalScopes;
     for (const [step, expected] of [2, 0, 2].entries()) {
       await new Promise((r) =>
         requestAnimationFrame(() => requestAnimationFrame(r)),
       );
-      if (document.querySelectorAll("[data-ossify]").length !== expected)
-        throw Error("Unexpected render");
+      const actual = document.querySelectorAll("[data-ossify]").length;
+      if (actual !== expected)
+        throw Error(
+          "Unexpected render at step " +
+            step +
+            ": expected " +
+            expected +
+            ", got " +
+            actual,
+        );
       const scopes = [...document.querySelectorAll(".card")].map((x) =>
         x.getAttributeNames().find((k) => k.startsWith("data-v-")),
       );
@@ -151,7 +170,7 @@ try {
       if (originalScopes && originalScopes.join() !== scopes.join())
         throw Error("Scope changed between branches");
       originalScopes = scopes;
-      if (step < 2) window.advance();
+      if (step < 2) await window.advance();
     }
     return calls;
   }, code);
