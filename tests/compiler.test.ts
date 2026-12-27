@@ -677,3 +677,136 @@ describe("per-instance Vue scalar facts", () => {
     ).not.toContain("selected");
   });
 });
+describe("resolved states and unknown collections", () => {
+  it("propagates the loading predicate as falsy, without inventing strict equality", async () => {
+    const app = read(
+      "App.vue",
+      sfc(
+        '<Child v-skeleton="wait" :pending="wait" :error="false"/>',
+        'import Child from "./Child.vue";defineProps(["wait"])',
+      ),
+      config,
+    );
+    const child = read(
+      "Child.vue",
+      sfc(
+        '<div v-if="pending" class="wait-state"/><div v-else-if="error" class="error-state"/><div v-else class="ready-state"><i v-if="pending === false" class="strict-state"/></div>',
+        'defineProps(["pending","error"])',
+      ),
+      config,
+    );
+    const tree = await plan(app, app.boundaries[0], {
+      id: "one",
+      relative: (x) => x,
+      config,
+      warn: () => {},
+      resolve: async () => child,
+    });
+    expect(generate(tree)).toContain("ready-state");
+    expect(generate(tree)).not.toMatch(/wait-state|error-state|strict-state/);
+  });
+  it("distinguishes known empty, populated and failed states in order", async () => {
+    const leaf = sfc(
+      '<p v-if="error" class="failed-state"/><p v-else-if="rows.length === 0" class="empty-state"/><p v-else class="list-state"/>',
+      'defineProps(["error","rows"])',
+    );
+    for (const [attrs, chosen] of [
+      [':rows="[]" :error="false"', "empty"],
+      [':rows="[1]" :error="false"', "list"],
+      [':rows="[]" :error="true"', "failed"],
+      [':rows="[]" :error="unknown"', ""],
+    ]) {
+      const { code } = await compile(
+        sfc("<Child " + attrs + "/>", 'import Child from "./Child.vue"'),
+        { "./Child.vue": leaf },
+      );
+      for (const name of ["failed", "empty", "list"])
+        expect(code.includes(name + "-state")).toBe(name === chosen);
+    }
+  });
+  it("reserves one anonymous list area without revealing guarded branches", async () => {
+    const { code } = await compile(
+      sfc(
+        '<main><h1>Title</h1><Busy v-if="busy"/><div v-else-if="rows.length > 0" class="private-list"><Row v-for="row in rows"/></div><div v-else class="private-empty">empty</div></main>',
+        "defineProps(['busy','rows'])",
+      ),
+    );
+    expect(code).toContain("ossify-collection-state");
+    expect(code).not.toContain("private-");
+  });
+});
+it("preserves root geometry for an opaque collection switch", async () => {
+  for (const size of ["", "h-full"]) {
+    const { code } = await compile(
+      sfc(
+        '<div v-if="rows.length" class="' +
+          size +
+          '">data</div><div v-else class="' +
+          size +
+          '">empty</div>',
+      ),
+    );
+    expect(code).toContain(size ? "ossify-envelope" : "ossify-conditional");
+    expect(code).not.toContain("ossify-collection-state");
+  }
+});
+describe("named model slots", () => {
+  const panel = (
+    expr = "String(activeTab)",
+    script = "defineProps(['activeTab'])",
+  ) => sfc('<section><slot :name="' + expr + '"/></section>', script);
+  const caller = (extra = "", arg = 'v-model:active-tab="tab"') =>
+    sfc(
+      "<Tabs " +
+        arg +
+        '><template #basic><p class="basic-view">x</p></template><template #other><p class="other-view">y</p></template></Tabs>',
+      'import {ref} from "vue"; import Tabs from "./Tabs.vue"; const tab=ref("basic");' +
+        extra,
+    );
+  it("traces the initial key of a remounted child, including defineModel", async () => {
+    for (const tabs of [
+      panel(),
+      panel("activeTab"),
+      panel("String(activeTab)", "defineProps({activeTab:String})"),
+      panel("selected", "const selected=defineModel('activeTab')"),
+    ]) {
+      const { code } = await compile(caller(), { "./Tabs.vue": tabs });
+      expect(code).toContain("basic-view");
+      expect(code).not.toContain("other-view");
+    }
+  });
+  it("resolves literal and forwarded names, never calls expressions", async () => {
+    for (const key of ["'other'", "String(activeTab)"]) {
+      const { code } = await compile(caller("", 'active-tab="other"'), {
+        "./Tabs.vue": panel(key),
+      });
+      expect(code).toContain("other-view");
+      expect(code).not.toContain("basic-view");
+    }
+  });
+  it("refuses ambiguous, mutated or shadowed keys", async () => {
+    for (const [html, tabs] of [
+      [caller('tab.value="other"'), panel()],
+      [caller("leak(tab)"), panel()],
+      [caller(), panel("load(activeTab)")],
+      [
+        caller(),
+        panel(
+          "String(activeTab)",
+          "defineProps(['activeTab']);const String=()=>{throw Error()}",
+        ),
+      ],
+      [caller("", 'v-model:active-tab="tab" v-bind="unknown"'), panel()],
+      [
+        caller(),
+        sfc(
+          '<div v-for="activeTab in list"><slot :name="activeTab"/></div>',
+          "defineProps(['activeTab'])",
+        ),
+      ],
+    ]) {
+      const { code } = await compile(html, { "./Tabs.vue": tabs });
+      expect(code).not.toMatch(/basic-view|other-view/);
+    }
+  });
+});

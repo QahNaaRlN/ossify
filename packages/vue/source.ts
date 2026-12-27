@@ -358,6 +358,7 @@ export function read(
   boundaries.sort((a, b) => a.loc.start.offset - b.loc.start.offset);
   let collections: ReturnType<typeof localCollections> | undefined;
   const defaults = new Map<string, Scalar>();
+  const initialModels = new WeakMap<El, string>();
   let expressions: ReturnType<typeof recipes> | undefined;
   let props: ReturnType<typeof propKeys> | undefined;
   let paths: ReturnType<typeof dataPaths> | undefined,
@@ -407,7 +408,60 @@ export function read(
       return defaults;
     },
     get recipes(): ReturnType<typeof recipes> {
-      return (expressions ??= recipes(d.script ? undefined : program, this));
+      return (expressions ??= recipes(
+        d.script ? undefined : program,
+        this,
+        initialModels,
+      ));
+    },
+    get initialModels() {
+      void this.recipes;
+      return initialModels;
+    },
+    shadowsBuiltin(name: string): boolean {
+      if (d.script || !program || origins.has(name) || this.propKeys.has(name))
+        return true;
+      return program.body.some((node) => {
+        if (node.type === "ImportDeclaration")
+          return node.specifiers.some((spec) => spec.local.name === name);
+        if (node.type === "VariableDeclaration")
+          return node.declarations.some(
+            (decl) => decl.id.type !== "Identifier" || decl.id.name === name,
+          );
+        return (
+          (node.type === "ClassDeclaration" ||
+            node.type === "FunctionDeclaration" ||
+            node.type === "TSEnumDeclaration") &&
+          node.id?.name === name
+        );
+      });
+    },
+    modelBinding(prop: string): string | undefined {
+      if (d.script || !program || this.shadowsBuiltin("defineModel")) return;
+      for (const statement of program.body) {
+        if (
+          statement.type !== "VariableDeclaration" ||
+          statement.kind !== "const"
+        )
+          continue;
+        for (const { id, init } of statement.declarations) {
+          if (
+            id.type !== "Identifier" ||
+            init?.type !== "CallExpression" ||
+            init.callee.type !== "Identifier" ||
+            init.callee.name !== "defineModel"
+          )
+            continue;
+          const [name] = init.arguments;
+          if (
+            (!init.arguments.length && prop === "modelValue") ||
+            (init.arguments.length === 1 &&
+              name.type === "StringLiteral" &&
+              name.value === prop)
+          )
+            return id.name;
+        }
+      }
     },
     get dataPaths() {
       return (paths ??= dataPaths(program));

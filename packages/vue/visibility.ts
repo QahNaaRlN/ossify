@@ -3,7 +3,9 @@ import type { Node, Program } from "@babel/types";
 import type { El, Source } from "./source.js";
 
 export const presentSlot = Symbol("present slot");
-export type Scalar = boolean | number | string | null | typeof presentSlot;
+const falsy = Symbol("falsy predicate");
+export type Scalar =
+  typeof falsy | boolean | number | string | null | typeof presentSlot;
 type Facts = ReadonlyMap<string, Scalar>;
 const identifier = /^[$A-Z_a-z][$\w]*$/;
 const unknown = undefined;
@@ -20,6 +22,7 @@ function evaluate(
   const lookup = (key: string, booleanOnly: boolean) => {
     if (locals?.includes(key.split(".")[0])) return;
     const value = facts?.get(key);
+    if (value === falsy) return booleanOnly ? false : unknown;
     return value === presentSlot ? (booleanOnly ? true : unknown) : value;
   };
   if (text === "true" || text === "false") return text === "true";
@@ -41,6 +44,22 @@ function evaluate(
       case "MemberExpression":
         if (
           !node.computed &&
+          node.property.type === "Identifier" &&
+          node.property.name === "length" &&
+          node.object.type === "MemberExpression" &&
+          !node.object.computed &&
+          node.object.object.type === "Identifier" &&
+          node.object.property.type === "Identifier"
+        )
+          return lookup(
+            node.object.object.name +
+              "." +
+              node.object.property.name +
+              ".length",
+            asTruth,
+          );
+        if (
+          !node.computed &&
           node.object.type === "Identifier" &&
           node.property.type === "Identifier"
         )
@@ -53,6 +72,18 @@ function evaluate(
         }
         break;
       case "BinaryExpression": {
+        if ([">", "<", ">=", "<="].includes(node.operator)) {
+          const a = read(node.left),
+            b = read(node.right);
+          if (typeof a !== "number" || typeof b !== "number") return unknown;
+          return node.operator === ">"
+            ? a > b
+            : node.operator === "<"
+              ? a < b
+              : node.operator === ">="
+                ? a >= b
+                : a <= b;
+        }
         if (node.operator !== "===" && node.operator !== "!==") break;
         const a = read(node.left),
           b = read(node.right);
@@ -235,6 +266,7 @@ export function forward(
   source: Source,
   child: Source,
   outer?: Facts,
+  waiting?: string,
 ) {
   const facts = new Map<string, Scalar>();
   const seen = new Set<string>();
@@ -264,10 +296,31 @@ export function forward(
     }
     if (p.exp?.type !== 4) continue;
     const expression = p.exp.content.trim();
-    if (!outer && !/^(true|false|null|[0-9]+|'.*'|".*")$/.test(expression))
-      continue;
     const paths = child.propKeys.get(name);
     if (!paths?.length) continue;
+    // The target predicate will be falsy. Its exact value need not be false.
+    if (
+      waiting &&
+      expression === waiting &&
+      /^[$\w]+(?:\.[$\w]+)*$/.test(expression)
+    ) {
+      for (const path of paths) facts.set(path, falsy);
+      continue;
+    }
+    if (expression.startsWith("[") && expression.length <= 4096) {
+      try {
+        const array = parseExpression(expression);
+        if (
+          array.type === "ArrayExpression" &&
+          !array.elements.some((x) => x?.type === "SpreadElement")
+        )
+          for (const path of paths)
+            facts.set(path + ".length", array.elements.length);
+      } catch {
+        /* Unsupported syntax stays unknown. */
+      }
+      continue;
+    }
     const value = evaluate(expression, outer, source.localsAt.get(node), false);
     // Vue may cast empty strings and hyphenated prop names to Boolean.
     if (
@@ -288,8 +341,15 @@ export function forward(
 
 // Extract recipes once per SFC. Keep scalar values local to the concrete
 // component instance, with separate script and template namespaces (unref).
-export function recipes(program: Program | undefined, source: Source) {
-  const entries = new Map<string, { expr: Node; reactive: boolean }>();
+export function recipes(
+  program: Program | undefined,
+  source: Source,
+  models: WeakMap<El, string>,
+) {
+  const entries = new Map<
+    string,
+    { expr: Node; reactive: boolean; ref: boolean }
+  >();
   if (!program) return entries;
   const trusted = new Set<Node>();
   for (const statement of program.body) {
@@ -300,6 +360,7 @@ export function recipes(program: Program | undefined, source: Source) {
       const init = d.init;
       let value: Node = init;
       const reactive = init.type === "CallExpression";
+      let ref = false;
       if (reactive) {
         if (init.callee.type !== "Identifier" || init.arguments.length !== 1)
           continue;
@@ -316,12 +377,13 @@ export function recipes(program: Program | undefined, source: Source) {
             continue;
           value = value.body;
         } else if (origin.exportName !== "ref") continue;
+        else ref = true;
       }
       if (entries.size >= 128) continue;
       const reads = new Set<Node>();
       if (!pure(value, reads)) continue;
       for (const read of reads) trusted.add(read);
-      entries.set(d.id.name, { expr: value, reactive });
+      entries.set(d.id.name, { expr: value, reactive, ref });
       trusted.add(d.id);
       // Trust only the scalar read. A bare identifier anywhere inside a
       // pure initializer could forward the ref object itself to an alias.
@@ -344,6 +406,7 @@ export function recipes(program: Program | undefined, source: Source) {
       if (k !== "loc" && typeof v === "object") pending.push(v);
   }
   const nodes = [...(source.root?.children ?? [])];
+  const targets = new Map<string, El>();
   function inspect(text: string, write = false) {
     if (write || /(?:\+\+|--|[^!=<>]=(?!=|>))/.test(text))
       for (const name of text.match(/[$\w]+/g) ?? []) reject(name);
@@ -357,6 +420,17 @@ export function recipes(program: Program | undefined, source: Source) {
         if (p.name === "ref" && p.value) reject(p.value.content);
         continue;
       }
+      if (p.name === "model" && p.exp?.type === 4) {
+        const name = p.exp.content.trim();
+        if (
+          identifier.test(name) &&
+          !targets.has(name) &&
+          !source.localsAt.get(el)?.includes(name)
+        ) {
+          targets.set(name, el);
+          continue;
+        }
+      }
       if (p.exp)
         inspect(
           p.exp.type === 4 ? p.exp.content : p.exp.loc.source,
@@ -364,6 +438,16 @@ export function recipes(program: Program | undefined, source: Source) {
         );
     }
     for (const child of el.children) nodes.push(child);
+  }
+  for (const [name, element] of targets) {
+    const entry = entries.get(name);
+    if (
+      entry?.ref &&
+      (entry.expr.type === "StringLiteral" ||
+        entry.expr.type === "NumericLiteral")
+    )
+      models.set(element, String(entry.expr.value));
+    reject(name);
   }
   return entries;
 }
