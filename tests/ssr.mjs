@@ -47,6 +47,7 @@ async function run() {
   assert(!html.includes("private"));
   assert.match(html, /data-ossify/);
   assert.match(html, /6ch/);
+  assert.match(html, /--ossify-units/);
   assert.equal(html.match(/<li/g)?.length, 2);
   await build(client.options);
   const sorted = (p) => p.api.plans().sort((a, b) => a.id.localeCompare(b.id));
@@ -121,6 +122,7 @@ async function dev() {
     const { render } = await vite.ssrLoadModule("/server.ts");
     const html = await render();
     assert.match(html, /6ch/);
+  assert.match(html, /--ossify-units/);
     assert.equal(html.match(/<li/g)?.length, 2);
     console.log("SSR dev passed", plugin.api.stats);
   } finally {

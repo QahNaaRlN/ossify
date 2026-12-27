@@ -40,10 +40,16 @@ const cases = sizes.flatMap((size) =>
       `<div dir="${dir}" style="font-size:${size}px;line-height:1.5;letter-spacing:1px;text-align:start;white-space:nowrap">{{description}}</div>`,
   ),
 );
+const tokens = [0, 1, 2, 3].map((cap) => {
+  const clamp = cap
+    ? `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${cap};overflow:hidden`
+    : "";
+  return `<section style="line-height:24px;overflow-wrap:anywhere;${clamp}">${"x".repeat(300)}</section>`;
+});
 put(
   "TextCases.vue",
   `<script setup>const description="value"</script>
-<template><article>${cases.join("")}<div style="height:5px">{{null}}</div></article></template>`,
+<template><article>${cases.join("")}<div style="height:5px">{{null}}</div>${tokens.join("")}</article></template>`,
 );
 const plugin = ossify();
 const options = {
@@ -59,6 +65,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ reducedMotion: "reduce" });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.setDefaultTimeout(5000);
@@ -105,6 +112,45 @@ try {
       results.push({ family, width, data });
     }
   }
+  const measure = async (width, fontFamily) =>
+    page.evaluate(
+      ([w, family]) => {
+        Object.assign(document.querySelector("main").style, {
+          width: w + "px",
+          fontFamily: family,
+        });
+        return [...document.querySelectorAll("article > section")].map((e) => [
+          e.offsetHeight,
+          e.scrollWidth - e.clientWidth,
+        ]);
+      },
+      [width, fontFamily],
+    );
+  const tokensBefore = [];
+  for (const width of [80, 120, 240, 600]) {
+    const mono = await measure(width, "monospace");
+    assert.equal(mono.length, 4);
+    tokensBefore.push(mono);
+    const serif = await measure(width, "serif");
+    for (const [i, [height, overflow]] of serif.entries()) {
+      assert.equal(overflow, 0);
+      assert(height >= 24 && (!i || height <= i * 24));
+    }
+  }
+  assert.equal(await page.locator("article").textContent(), "");
+  assert.equal(await page.evaluate(() => window.find("0000000")), false);
+  assert(!(await page.locator("article").ariaSnapshot()).includes("0000000"));
+  await page.evaluate(() => {
+    const control = document.createElement("span");
+    control.textContent = "copy-control";
+    document.body.append(control);
+    getSelection().selectAllChildren(document.body);
+    document.execCommand("copy");
+    control.remove();
+  });
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copied.trim().replace(/\s+/g, " "), "Focus copy-control");
+  assert(!JSON.stringify(plugin.api.plans()).includes("x".repeat(30)));
   await page.evaluate(() => window.finish());
   await page.locator("article:not([data-ossify])").waitFor();
   assert.deepEqual(
@@ -113,6 +159,8 @@ try {
       .evaluateAll((ns) => ns.map((n) => n.offsetHeight)),
     [...results[0].data.map((r) => r[0]), 5],
   );
+  for (const [i, width] of [80, 120, 240, 600].entries())
+    assert.deepEqual(tokensBefore[i], await measure(width, "monospace"));
   assert.deepEqual(errors, []);
   writeFileSync(resolve(out, "results.json"), JSON.stringify(results, null, 2));
   console.log("T05 typography", results.length * 12);

@@ -284,6 +284,10 @@ export const css = (motion: string) => `
 .ossify-split > .flex-1{flex-basis:min(100%,16em)}
 .ossify-split > .shrink-0 .flex-col.shrink-0{flex-shrink:1}
 .ossify-line{height:.84em}
+@supports (height:1lh) and (mask-image:linear-gradient(black,black)){
+.ossify-line.ossify-token{display:block;height:auto;overflow:hidden;user-select:none;mask-image:repeating-linear-gradient(transparent 0 .1lh,black .1lh .9lh,transparent .9lh 1lh)}
+.ossify-line.ossify-token::before{content:var(--ossify-units,"");visibility:hidden;white-space:normal;overflow-wrap:anywhere;word-break:break-all}
+}
 .ossify-fluid,.ossify-measure{display:inline-grid;grid-template-columns:minmax(0,10.5em);max-width:100%;min-width:0}
 .ossify-fluid{min-inline-size:min(100%,4em)}
 .ossify-measure{vertical-align:top}

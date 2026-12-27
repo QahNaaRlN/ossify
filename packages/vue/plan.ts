@@ -378,6 +378,29 @@ export async function plan(
           line.kind = "text";
           line.classes = ["ossify-fill", "ossify-line"];
           line.style.width = w;
+          // Only a proven length can drive an inert CSS line box. Keep the
+          // count bounded and do not serialize the source text or its words.
+          if (
+            parent &&
+            !lines &&
+            nodes.length === 1 &&
+            widths.length === 1 &&
+            limit > 1 &&
+            (typed || !dynamic) &&
+            !attr(parent, "skeleton-width") &&
+            !attr(parent, "skeleton-height") &&
+            (Number.isFinite(limit) ||
+              /(?:^|;)\s*overflow-wrap\s*:\s*anywhere\s*(?:;|$)/i.test(
+                attr(parent, "style") ?? "",
+              ))
+          ) {
+            const count = Number.parseFloat(w);
+            if (count >= 2 && count <= 512 && /^\d+ch$/.test(w)) {
+              line.classes.push("ossify-token");
+              if (Number.isFinite(limit))
+                line.style["max-height"] = limit + "lh";
+            }
+          }
           // A percentage alone has no intrinsic width in an empty flex item.
           if (
             dynamic &&
@@ -1137,7 +1160,15 @@ export function generate(
     const props = {
       ...n.attrs,
       class: n.classes.join(" "),
-      style: n.style,
+      style:
+        n.classes.includes("ossify-token") && /^\d{1,3}ch$/.test(n.style.width)
+          ? {
+              ...n.style,
+              "--ossify-units": q(
+                "0".repeat(Math.min(512, parseInt(n.style.width, 10))),
+              ),
+            }
+          : n.style,
       ...(root ? { "aria-hidden": "true", "data-ossify": "" } : {}),
     };
     const serialized = q(props);
